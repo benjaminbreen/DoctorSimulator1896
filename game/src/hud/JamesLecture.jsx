@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { chapters, duration, lectureAt, lectureStage, lessons, localReply } from '../world/jamesLecture.js';
-import { getSoundState, subscribeSound } from '../audio/sound.js';
+import { subscribeSound } from '../audio/sound.js';
 import { isGameplayInputBlocked } from '../input/uiMode.js';
 import { useDismissableOverlay } from './useDismissableOverlay.js';
 import './james-lecture.css';
@@ -22,7 +22,7 @@ export default function JamesLecture({ ready, settings }) {
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState('');
   const media = useRef(null), bridge = useRef(null), pending = useRef(null);
-  const voice = useRef(null), field = useRef(null), resumeAt = useRef(time), lastSave = useRef(-1);
+  const field = useRef(null), resumeAt = useRef(time), lastSave = useRef(-1);
   const run = useRef(0);
   const position = lectureAt(time);
   const { chapter, line, text } = position;
@@ -32,8 +32,6 @@ export default function JamesLecture({ ready, settings }) {
     pending.current?.abort();
     pending.current = null;
     if (bridge.current) { bridge.current.onended = bridge.current.onerror = null; bridge.current.pause(); }
-    if (voice.current) window.speechSynthesis?.cancel();
-    voice.current = null;
     lectureStage.answering = false;
     lectureStage.returning = false;
     setWaiting(false);
@@ -102,7 +100,6 @@ export default function JamesLecture({ ready, settings }) {
     const release = subscribeSound(({ muted, masterVolume }) => {
       audio.muted = aside.muted = muted;
       audio.volume = aside.volume = masterVolume;
-      if (voice.current && (muted || !masterVolume)) window.speechSynthesis?.cancel();
     });
     function onKey(event) {
       if (event.code !== 'KeyQ' || event.repeat || event.ctrlKey || event.metaKey || event.altKey
@@ -117,7 +114,6 @@ export default function JamesLecture({ ready, settings }) {
       ++run.current; store(); audio.pause(); aside.pause(); release();
       aside.onended = aside.onerror = null;
       pending.current?.abort(); pending.current = null;
-      if (voice.current) window.speechSynthesis?.cancel();
       lectureStage.media = lectureStage.aside = null; lectureStage.answering = lectureStage.returning = false;
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('pagehide', store);
@@ -145,7 +141,6 @@ export default function JamesLecture({ ready, settings }) {
     if (!q || pending.current || mode !== 'asking') return;
     const controller = new AbortController();
     pending.current = controller;
-    if (voice.current) window.speechSynthesis?.cancel();
     bridge.current.pause();
     setQuestion(''); setWaiting(true);
     let answer = localReply(q, chapter, turns);
@@ -168,18 +163,14 @@ export default function JamesLecture({ ready, settings }) {
     if (pending.current !== controller) return;
     pending.current = null; setWaiting(false);
     setTurns(previous => [...previous, { question: q, answer }]);
-    const sound = getSoundState();
-    const recording = lessons.findIndex(entry => entry.answer === answer);
-    if (recording >= 0) {
-      bridge.current.src = '/audio/dane-hall/answer-' + recording + '.m4a';
+    // Only authored replies have recordings. A generated reply stays a caption,
+    // since a browser voice would not sound like the James of the lecture.
+    const answerClip = lessons.findIndex(entry => entry.answer === answer);
+    const exampleClip = lessons.findIndex(entry => entry.example === answer);
+    const clip = answerClip >= 0 ? 'answer-' + answerClip : exampleClip >= 0 ? 'example-' + exampleClip : null;
+    if (clip) {
+      bridge.current.src = '/audio/dane-hall/' + clip + '.m4a';
       bridge.current.play().catch(() => {});
-    } else if (!sound.muted && sound.masterVolume && window.speechSynthesis && window.SpeechSynthesisUtterance) {
-      const spoken = new SpeechSynthesisUtterance(answer);
-      spoken.lang = 'en-US'; spoken.rate = .94; spoken.volume = sound.masterVolume;
-      const available = window.speechSynthesis.getVoices();
-      spoken.voice = available.find(v => v.lang.startsWith('en') && /Alex|David|Daniel|Guy|Aaron/i.test(v.name)) ?? null;
-      voice.current = spoken;
-      window.speechSynthesis.speak(spoken);
     }
     field.current?.focus();
   }

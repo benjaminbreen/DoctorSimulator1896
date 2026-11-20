@@ -185,7 +185,7 @@ export default function DaneLectureBoard({ lecturer, grain }) {
     weight.current = THREE.MathUtils.lerp(weight.current,reaching?1:0,blend);
     const speaking = audio && !audio.paused;
     const aside = lectureStage.aside;
-    const talkingAside = (aside && !aside.paused) || (lectureStage.answering && window.speechSynthesis?.speaking);
+    const talkingAside = aside && !aside.paused;
     const beat = clock.elapsedTime;
     const level = speaking ? articulation[Math.min(articulation.length-1,Math.floor(t*20))]/255
       : talkingAside ? .24+.19*Math.sin(beat*15) : 0;

@@ -75,7 +75,7 @@ def render(model, voices, work):
     notes = subprocess.check_output(['node', '--input-type=module', '-e',
         "import {lessons} from './src/world/jamesLecture.js'; console.log(JSON.stringify(lessons))"], cwd=game)
     for i, lesson in enumerate(json.loads(notes)):
-        for key, prefix in [('bridge', 'return'), ('answer', 'answer')]:
+        for key, prefix in [('bridge', 'return'), ('answer', 'answer'), ('example', 'example')]:
             wav, rate = engine.create(lesson[key], 'am_michael', speed=.93)
             path = work / 'aside.wav'
             sf.write(path, wav, rate)
