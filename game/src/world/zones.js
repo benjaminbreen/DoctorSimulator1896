@@ -25,7 +25,7 @@ import { groundCoverItems, buildGroundCover } from './groundCover.js';
 import { streetItems, INTERIOR_BUILDINGS } from './streetGrid.js';
 import { PARK_TRAVERSAL, PARK_TRAVERSAL_ITEMS } from './parkTraversal.js';
 import { STREET_ROOF_ITEMS, STREET_ROOF_LADDERS } from './roofTraversal.js';
-import { generateInterior, interiorEntryTransitions, interiorZoneId } from './interiors.js';
+import { generateInterior, interiorEntryTransitions, interiorSpec, interiorZoneId } from './interiors.js';
 import {
   bookcase, vaseOfFlowers, fallenPetals, labeledBottle, reagentBottleRack, opiumPipe,
   screen, deskSet, hatStand,
@@ -261,5 +261,11 @@ export function getZone(id, values) {
   if (zones[id]) return zones[id];
   const building = interiorIndex.get(id);
   if (!building) return null;
-  return generateInterior(building, values);
+  // Cached like the park: a new zone each call rebuilt the room, and with it
+  // the furniture meshes, on every render of GameCanvas.
+  const { size } = interiorSpec(building);
+  const key = `${id}|${values?.[`interiorScale${size}`] ?? 1}|${values?.interiorDensity ?? 1}`;
+  if (!generatedZones.has(key)) generatedZones.set(key, generateInterior(building, values));
+  return generatedZones.get(key);
 }
+const generatedZones = new Map();

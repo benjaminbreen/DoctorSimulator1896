@@ -623,6 +623,9 @@ function SceneContents({
     };
   }, [consultingOffice, room]);
   const interiorStageLabels = office ? OFFICE_STAGE_LABELS : INTERIOR_STAGE_LABELS;
+  // Memoized: a fresh array made PropModels rebuild and dispose its meshes on
+  // any re-render, which could land mid-compile and leave the stage hidden.
+  const roomProps = useMemo(() => room.furnitureBoxes.filter(item => item.model), [room]);
 
   const gl = useThree((state) => state.gl);
   const [stage, setStage] = useState(0);
@@ -633,8 +636,7 @@ function SceneContents({
   const roomFigures = (zone.features ?? []).flatMap(id => ROOM_FIGURE_FILES[id] ?? []).join(',');
   const roomModels = room.exterior ? '' : room.furnitureBoxes.map(item => item.model ?? '').join(',');
   const warmItems = useRef(null);
-  warmItems.current = office ? [...office.essentials, ...office.dressing, ...office.studyModels]
-    : room.furnitureBoxes.filter(item => item.model);
+  warmItems.current = office ? [...office.essentials, ...office.dressing, ...office.studyModels] : roomProps;
   useEffect(() => {
     if (!coreReady || !roomModels) return undefined;
     const props = warmItems.current;
@@ -925,7 +927,7 @@ function SceneContents({
             </Stage>
 
             <Stage active={stage >= (office ? 1 : 2)} stage={office ? 1 : 2} onRendered={onStageRendered} streaming={office ? 24 : false}>
-              <PropModels items={office?.essentials ?? room.furnitureBoxes.filter((item) => item.model)} />
+              <PropModels items={office?.essentials ?? roomProps} />
               <Firebox items={room.furnitureBoxes} visualsOnly={Boolean(office)} />
               {!office && <><InstrumentStage /><ExaminePicker room={room} zone={zone} /></>}
               <ZoneFeatures zone={zone} runtime={runtime} graphics={graphics} suspendTogether={zoneId === 'dane-hall'} />

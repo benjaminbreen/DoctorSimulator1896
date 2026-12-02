@@ -5,6 +5,24 @@ const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve))
 // texture made the office's dressing take 3 s on an idle main thread, so work
 // continues until this much of a frame is spent.
 const STREAM_BUDGET_MS = 4;
+
+// three's compileAsync throws inside its polling timer when a material is
+// disposed mid-compile, and its promise never settles, leaving the stage
+// hidden for good. A disposed material has nothing left to wait for.
+function compileAndWait(renderer, root, camera, scene) {
+  const waiting = renderer.compile(root, camera, scene);
+  return new Promise(resolve => {
+    const check = () => {
+      for (const material of waiting) {
+        const program = renderer.properties.get(material).currentProgram;
+        if (!program || program.isReady()) waiting.delete(material);
+      }
+      if (waiting.size) setTimeout(check, 10);
+      else resolve();
+    };
+    check();
+  });
+}
 const shadowSides = [THREE.BackSide, THREE.FrontSide, THREE.DoubleSide];
 const depthVariants = new WeakMap();
 
@@ -70,7 +88,7 @@ function preparationProxy(object, geometry, material) {
 }
 
 // Compile against the final lights and render target, then upload offscreen.
-// compileAsync alone leaves textures, vertex buffers and shadow variants cold.
+// Compiling alone leaves textures, vertex buffers and shadow variants cold.
 export async function prepareStage(renderer, root, camera, scene, cancelled, streaming = false) {
   const pending = [];
   root.traverse(object => { if (object.userData.preparation) pending.push(object.userData.preparation); });
@@ -133,7 +151,7 @@ export async function prepareStage(renderer, root, camera, scene, cancelled, str
         const previous = renderer.getRenderTarget();
         if (offscreen) renderer.setRenderTarget(target);
         let pending;
-        try { pending = renderer.compileAsync(compileRoot, camera, warmScene); }
+        try { pending = compileAndWait(renderer, compileRoot, camera, warmScene); }
         finally { if (offscreen) renderer.setRenderTarget(previous); }
         await pending;
       }

@@ -459,8 +459,35 @@ during the office load and frame intervals during a 24 s walk through the
 streaming park were the same before and after (4–5 frames over 33 ms, none
 over 50 ms). The lobby staff still wait for `strawhat-motions.glb` (3.4 MB,
 of which they use 3 of 23 clips). One old-build run left the waiting room
-stuck before its furniture stage, as seen earlier in about 1 in 7 loads;
-the cause is not known.
+stuck before its furniture stage; see the next section.
+
+## December 2 rooms that never finished loading
+
+In some loads a room stopped after its dressing stage and its furniture never
+appeared. Outside the office, `GameCanvas` passed `PropModels` a furniture
+list made with a fresh `filter` on every render. Any re-render during the
+furniture stage rebuilt the instanced meshes and disposed the old materials
+while three's `compileAsync` was still waiting on them. Its polling timer then
+threw ("Cannot read properties of undefined (reading 'isReady')") and its
+promise never settled, so the stage stayed hidden.
+
+On the old code, unthrottled, the waiting room rebuilt its furniture a
+second time and stalled in 3 of 3 loads; at 20 Mbps it stalled in 3 of 8.
+Today's earlier loading changes shifted the timing so it rarely showed, but
+did not remove it. With the list memoized it builds once and completes.
+
+Two further changes:
+
+- `prepareStage.js` waits for compiled programs itself and treats a disposed
+  material as done, so any similar disposal can no longer hide a stage for
+  good.
+- Generated building interiors are cached in `getZone`, as the park already
+  was. Before, they built a new zone, and so a new room and furniture list,
+  on every render.
+
+The foyer and lobbies still build their furniture several times while the
+figures in the same stage finish loading. Those renders are discarded
+before they are shown and dispose nothing, but they are wasted work.
 
 ## November 5 park startup and frame pacing
 
