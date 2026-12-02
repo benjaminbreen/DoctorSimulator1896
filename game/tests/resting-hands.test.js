@@ -48,8 +48,11 @@ test('resting palms meet the cloth without changing arm lengths at different mod
       motion.restorePose();
       motion.update(1 / 60, idle, camera);
     }
-    const palm = at(hand).lerp(at(middle), .6);
-    assert.ok(Math.abs(palm.y - (.15 + .618 * scale)) < .002, `palm at ${palm.y}`);
+    // The heel of the hand touches; the knuckles arch slightly so the curled
+    // fingertips, not the knuckles, meet the cloth.
+    const contact = .15 + .618 * scale, palm = at(hand).lerp(at(middle), .6);
+    assert.ok(Math.abs(at(hand).y - contact) < .002, `wrist at ${at(hand).y}`);
+    assert.ok(palm.y > contact - .002 && palm.y < contact + .008 * scale, `palm at ${palm.y}`);
     assert.ok(Math.abs(at(upper).distanceTo(at(lower)) - lengths[0]) < 1e-6);
     assert.ok(Math.abs(at(lower).distanceTo(at(hand)) - lengths[1]) < 1e-6);
   }

@@ -118,8 +118,12 @@ UVs after fitting. A misplaced dark patch above the broad donor's nostril is
 cleaned during that bake, while the nostril opening is retained. The eyes have iris and
 sclera textures without painted eyelids. Their spherical surfaces do not change
 shape when gaze rotates, and the fitted lids stay outside them through expressions.
-The seated idle places each palm above its own clothed knee; spoken gestures
-can lift the hands from that rest.
+The seated idle rests each wrist on the middle of its own clothed thigh, with
+the elbows hanging, the fingers closed together and gently curled, and the
+hands turned slightly toward the inside of the knees. This is applied at
+runtime in `game/src/scene/characters/restingHands.js` for every seated
+patient; the clips themselves still rest the hands on the knees. Spoken
+gestures can lift the hands from that rest.
 
 The body and head donors retain different topology. Both share the controller
 contract, expression names and motion names. That allows recipe reuse; it does

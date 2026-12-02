@@ -96,11 +96,56 @@ export function createRestingHands(root, bones) {
       palm: palmVertices(root, hand), clearance: null,
       upperPose: new THREE.Quaternion(), lowerPose: new THREE.Quaternion(), handPose: new THREE.Quaternion() }] : [];
   });
+  for (const arm of arms) {
+    const side = arm.hand === bones.leftHand ? 'left' : 'right';
+    arm.side = side;
+    arm.fingers = {};
+    root.traverse(bone => {
+      const match = bone.isBone && bone.name.toLowerCase().replace(/^mixamorig:?/, '').match(/^(left|right)hand(thumb|index|middle|ring|pinky)([1-3])$/);
+      if (match && match[1] === side) arm.fingers[match[2] + match[3]] = bone;
+    });
+  }
   const shoulder = new THREE.Vector3(), elbow = new THREE.Vector3(), wrist = new THREE.Vector3();
   const knuckle = new THREE.Vector3(), direction = new THREE.Vector3(), bend = new THREE.Vector3(), thigh = new THREE.Vector3();
   const target = new THREE.Vector3(), elbowTarget = new THREE.Vector3(), fingerTarget = new THREE.Vector3();
   const palmForward = new THREE.Vector3(), palmUp = new THREE.Vector3(), palmAcross = new THREE.Vector3(), palmPoint = new THREE.Vector3();
-  const handWorld = new THREE.Quaternion(), parentWorld = new THREE.Quaternion();
+  const lapForward = new THREE.Vector3(), outward = new THREE.Vector3(), hips = new THREE.Vector3(), pole = new THREE.Vector3();
+  const innerKnee = new THREE.Vector3(), otherKnee = new THREE.Vector3(), curlAxis = new THREE.Vector3();
+  const handWorld = new THREE.Quaternion(), parentWorld = new THREE.Quaternion(), curl = new THREE.Quaternion();
+  const boneQuat = new THREE.Quaternion();
+  // Radians per joint, knuckle outward. Gentler than the standing curl in
+  // relax-standing-posture.mjs, since these fingers lie on the thigh.
+  const CURL = { index: [.2, .28, .14], middle: [.23, .3, .15], ring: [.27, .33, .16], pinky: [.31, .36, .17] };
+  const rotateWorld = (bone, axis, angle) => {
+    bone.getWorldQuaternion(boneQuat);
+    curl.setFromAxisAngle(axis, angle).multiply(boneQuat);
+    bone.quaternion.copy(bone.parent.getWorldQuaternion(parentWorld).invert().multiply(curl));
+    bone.updateWorldMatrix(false, true);
+  };
+  const relaxFingers = (arm, amount) => {
+    const f = arm.fingers;
+    if (!f.middle1 || !f.index1 || !f.pinky1) return;
+    arm.hand.getWorldPosition(wrist); f.middle1.getWorldPosition(knuckle);
+    palmForward.copy(knuckle).sub(wrist).normalize();
+    f.index1.getWorldPosition(palmPoint); f.pinky1.getWorldPosition(palmAcross);
+    // Same palm frame as the standing correction, so the curl turns the same way.
+    curlAxis.copy(palmForward).cross(palmUp.copy(palmForward).cross(palmPoint.sub(palmAcross)).normalize()
+      .multiplyScalar(arm.side === 'left' ? 1 : -1)).normalize();
+    // Close the clip's splayed fingers most of the way toward the middle one.
+    if (f.middle2) {
+      f.middle2.getWorldPosition(palmUp).sub(knuckle).normalize();
+      for (const finger of ['index', 'ring', 'pinky']) {
+        const base = f[finger + '1'], next = f[finger + '2'];
+        if (!base || !next) continue;
+        const length = base.getWorldPosition(palmPoint).distanceTo(next.getWorldPosition(palmAcross));
+        aimBoneToward(base, next, palmPoint.addScaledVector(palmUp, length), .6 * amount);
+      }
+    }
+    for (const [finger, angles] of Object.entries(CURL)) {
+      for (let i = 1; i <= 3; i++) if (f[finger + i]) rotateWorld(f[finger + i], curlAxis, angles[i - 1] * amount);
+    }
+    for (const [i, angle] of [[2, .12], [3, .1]]) if (f['thumb' + i]) rotateWorld(f['thumb' + i], curlAxis, angle * amount);
+  };
   let weight = 0;
   const visible = mesh => {
     for (let node = mesh; node; node = node.parent) if (!node.visible) return false;
@@ -160,18 +205,26 @@ export function createRestingHands(root, bones) {
         }
         const clearance = arm.clearance;
         target.copy(wrist);
-        // Some clips hang the hands beside a wide skirt, where the only cloth
-        // under the wrist is the skirt's outer slope. Draw a wrist that sits
-        // well outside its own thigh in over the thigh first.
+        let pointed = false;
+        // The clips rest the hands on the knees with the arms nearly straight,
+        // which reads as bracing. A wrist over the middle of the thigh lets the
+        // elbows hang. This also brings in hands that hang beside a wide skirt.
         if (arm.hip && arm.knee) {
+          const other = arms.find(entry => entry !== arm);
           arm.hip.getWorldPosition(thigh); arm.knee.getWorldPosition(bend);
-          thigh.lerp(bend, .6); thigh.y = wrist.y;
-          const reach = handLength * .5, distance = thigh.distanceTo(wrist);
-          if (distance > reach) target.lerp(thigh, 1 - reach / distance);
+          lapForward.copy(bend).sub(thigh).setY(0).normalize();
+          if (other?.hip && other.knee) {
+            other.hip.getWorldPosition(hips).add(thigh).multiplyScalar(.5);
+            outward.copy(thigh).sub(hips).setY(0);
+            outward.addScaledVector(lapForward, -outward.dot(lapForward)).normalize();
+            other.knee.getWorldPosition(otherKnee);
+            innerKnee.copy(bend).lerp(otherKnee, .35);
+            pointed = true;
+          } else outward.set(0, 0, 0);
+          target.copy(thigh).lerp(bend, .42).addScaledVector(outward, handLength * .12);
+          target.y = wrist.y;
         }
-        // A drawn-in wrist starts beside the lap, so it may rise further to meet it.
-        const moved = target.x !== wrist.x || target.z !== wrist.z;
-        const surface = heightAt(target, wrist.y + handLength * (moved ? 1.6 : .8), wrist.y - handLength * 2);
+        const surface = heightAt(target, wrist.y + handLength * 1.6, wrist.y - handLength * 2);
         if (surface === null) continue;
         target.y = surface + clearance;
         const a = shoulder.distanceTo(elbow), b = elbow.distanceTo(wrist);
@@ -182,7 +235,11 @@ export function createRestingHands(root, bones) {
           const distance = THREE.MathUtils.clamp(direction.length(), Math.abs(a - b) + .001, a + b - .001);
           direction.normalize();
           target.copy(shoulder).addScaledVector(direction, distance);
-          bend.copy(elbow).sub(shoulder);
+          // Elbow hangs down and a little back and out, not where the clip
+          // flared it to reach the knee.
+          bend.copy(elbow).sub(shoulder).normalize().multiplyScalar(.35);
+          pole.set(0, -1, 0).addScaledVector(lapForward, -.45).addScaledVector(outward, .3);
+          bend.add(pole);
           bend.addScaledVector(direction, -bend.dot(direction));
           if (bend.lengthSq() < 1e-8) break;
           bend.normalize();
@@ -194,10 +251,18 @@ export function createRestingHands(root, bones) {
           hand.quaternion.copy(hand.parent.getWorldQuaternion(parentWorld).invert().multiply(handWorld));
           hand.updateWorldMatrix(true, true);
           hand.getWorldPosition(wrist); middle.getWorldPosition(knuckle);
+          // Fingers point along the thigh toward the inside of the knee.
+          if (pointed) {
+            direction.copy(innerKnee).sub(wrist).setY(0).normalize();
+            const across = Math.hypot(knuckle.x - wrist.x, knuckle.z - wrist.z);
+            knuckle.set(wrist.x + direction.x * across, knuckle.y, wrist.z + direction.z * across);
+          }
           const middleSurface = heightAt(knuckle, wrist.y + handLength * .8, wrist.y - handLength * 2);
           if (middleSurface !== null) {
+            // The knuckles ride a little higher so the curled fingertips,
+            // not the knuckles, meet the cloth.
             fingerTarget.copy(knuckle);
-            fingerTarget.y = THREE.MathUtils.clamp(middleSurface + clearance,
+            fingerTarget.y = THREE.MathUtils.clamp(middleSurface + clearance + handLength * .08,
               wrist.y - handLength * .55, wrist.y + handLength * .25);
             aimBoneToward(hand, middle, fingerTarget, 1);
           }
@@ -214,6 +279,7 @@ export function createRestingHands(root, bones) {
         lower.quaternion.copy(arm.lowerPose.slerp(lower.quaternion, weight));
         hand.quaternion.copy(arm.handPose.slerp(hand.quaternion, weight));
         upper.updateWorldMatrix(true, true);
+        relaxFingers(arm, weight);
       }
     },
   };
