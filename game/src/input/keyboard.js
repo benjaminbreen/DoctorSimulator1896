@@ -11,6 +11,7 @@ const BINDINGS = {
   ShiftLeft: 'run', ShiftRight: 'run',
   KeyE: 'interact',
   KeyM: 'cycleCamera',
+  KeyV: 'recenterCamera',
   Space: 'jump',
 };
 
@@ -27,6 +28,7 @@ export function createKeyboard() {
     jump: false,
     interact: false,
     cycleCamera: false,
+    recenterCamera: false,
   };
   const virtual = {
     x: 0,
@@ -35,12 +37,13 @@ export function createKeyboard() {
     jump: false,
     interact: false,
     cycleCamera: false,
+    recenterCamera: false,
   };
   // PlayerRig and CameraRig already poll `state`. Getters let touch and
   // keyboard controls share that contract without either one releasing the
   // other's held action.
   const state = {};
-  for (const action of ['run', 'jump', 'interact', 'cycleCamera']) {
+  for (const action of ['run', 'jump', 'interact', 'cycleCamera', 'recenterCamera']) {
     Object.defineProperty(state, action, {
       enumerable: true,
       get: () => Boolean(physical[action] || virtual[action]),
@@ -77,6 +80,7 @@ export function createKeyboard() {
     virtual.jump = false;
     virtual.interact = false;
     virtual.cycleCamera = false;
+    virtual.recenterCamera = false;
   };
 
   return {

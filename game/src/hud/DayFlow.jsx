@@ -10,6 +10,8 @@ import { rollIdentity } from '../world/npcIdentity.js';
 import { notice } from '../world/notices.js';
 import { recordPressItem } from '../world/press.js';
 import { recordReferral } from '../world/referrals.js';
+import { resolveStaged, stageEvent } from '../world/eventStaging.js';
+import { gameDebug } from '../debug.js';
 import EventArt, { CallerArt, OutcomeArt } from './eventArt.jsx';
 import { subscribe as subscribeInteraction, getInteraction } from '../world/interaction.js';
 import { instrumentBus } from '../instruments/bus.js';
@@ -81,8 +83,24 @@ export default function DayFlow({
   const sleepAsked = useRef(new Set());
   const dayOfYear = useRef(null);
   const blocked = useRef(false);
-  blocked.current = consultActive || suspended
+  // True while a street event plays out in the park before its card opens.
+  const staging = useRef(false);
+  blocked.current = consultActive || suspended || staging.current
     || Boolean(latePrompt || caller || messenger || encounter || outcome || sleepPrompt || noteOpen || summary || morning);
+
+  // A street event is seen before it is read: its people are put into the
+  // park first and the card opens when they are in place. Where an event
+  // cannot be staged, the card opens at once.
+  const present = (entry) => {
+    const [x, , z] = gameDebug.player.position;
+    const open = () => {
+      staging.current = false;
+      setEncounter(entry);
+    };
+    staging.current = Boolean(gameDebug.look)
+      && stageEvent(entry, { x, z, yaw: gameDebug.look.yaw }, open);
+    if (!staging.current) setEncounter(entry);
+  };
 
   const patientById = useMemo(() => {
     const map = new Map();
@@ -177,7 +195,7 @@ export default function DayFlow({
       if (zone === 'central-park') {
         const due = eventDay.due(hours);
         if (due) {
-          setEncounter(due);
+          present(due);
           return;
         }
       }
@@ -192,7 +210,7 @@ export default function DayFlow({
       const index = (testEvents.current.count += 1);
       const testSeed = ((index + 1) * 2654435761) >>> 0;
       const event = pickEvent((testSeed % 10000) / 10000);
-      setEncounter({ event, identity: rollIdentity(event.archetype, testSeed), seed: testSeed, synthetic: true });
+      present({ event, identity: rollIdentity(event.archetype, testSeed), seed: testSeed, synthetic: true });
     }
   }), [worldClock, schedule, callerDay, eventDay, runtime, zone, summary, practiceBlocked]);
 
@@ -203,7 +221,7 @@ export default function DayFlow({
       const { kind, id, seed = 1 } = event.detail || {};
       if (kind === 'event') {
         const entry = EVENT_DECK.find((item) => item.id === id);
-        if (entry) setEncounter({ event: entry, identity: rollIdentity(entry.archetype, seed), seed, synthetic: true });
+        if (entry) present({ event: entry, identity: rollIdentity(entry.archetype, seed), seed, synthetic: true });
       }
       if (kind === 'caller') {
         const request = CALLER_REQUESTS.find((item) => item.id === id);
@@ -314,6 +332,7 @@ export default function DayFlow({
     const { event, identity } = encounter;
     setEncounter(null);
     if (!choice) return;
+    resolveStaged(event.id, choiceId);
     const { cents = 0, standing = 0, minutes = 0 } = choice.effects || {};
     if (minutes) worldClock.advanceMinutes(minutes, { reason: 'street event' });
     if (cents > 0) addCents(cents);

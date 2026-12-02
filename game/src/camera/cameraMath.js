@@ -1,7 +1,7 @@
 // Pure camera math: shoulder target, pitch clamp, and the occlusion ray
 // against blueprint boxes. No three.js, unit-tested.
 
-import { clamp, dampAngle } from '../movement/mathUtils.js';
+import { clamp, damp, shortestArc } from '../movement/mathUtils.js';
 
 // Rotate the shoulder offset (side, up, back) by pitch then yaw and add to the
 // player position. Positive pitch raises the eye. yaw=0 faces -Z, so the
@@ -73,7 +73,9 @@ export function rayVsBox(origin, direction, box, inflate = 0) {
 
 // Longest allowed boom distance from anchor toward eyeTarget before a box
 // would occlude the camera.
-export function occlusionLimit(anchor, eyeTarget, boxes, { padding, minDistance, radius = 0 }) {
+export function occlusionLimit(anchor, eyeTarget, boxes, {
+  padding, minDistance, radius = 0, previous = null, pullIn = 0, returnRate = 0, dt = 0,
+}) {
   const dx = eyeTarget[0] - anchor[0];
   const dy = eyeTarget[1] - anchor[1];
   const dz = eyeTarget[2] - anchor[2];
@@ -86,10 +88,17 @@ export function occlusionLimit(anchor, eyeTarget, boxes, { padding, minDistance,
     const hit = rayVsBox(anchor, direction, box, radius);
     if (hit !== null && hit > 0 && hit < nearest) nearest = hit;
   }
-  if (nearest === Infinity || nearest >= full) return full;
-  // minDistance is a comfort floor, but never park the camera inside the wall.
-  const padded = Math.max(minDistance, nearest - padding);
-  return Math.min(padded, Math.max(nearest - 0.06, 0.25));
+  const blocked = nearest < full;
+  const hardLimit = blocked ? Math.max(nearest * 0.5, nearest - 0.06) : full;
+  const preferred = blocked ? Math.min(hardLimit, Math.max(minDistance, nearest - padding)) : full;
+  if (previous === null) return preferred;
+  const rate = preferred < previous ? pullIn : returnRate;
+  return Math.min(hardLimit, damp(previous, preferred, rate, dt));
+}
+
+function smoothstep(value, low, high) {
+  const t = clamp((value - low) / (high - low), 0, 1);
+  return t * t * (3 - 2 * t);
 }
 
 // Hero mode keeps a world-space yaw while the player orbits manually. Once
@@ -101,13 +110,20 @@ export function heroFollowYaw({
   manualDelta = 0,
   idleSeconds,
   moving,
+  speedFraction = 1,
+  sprint = 0,
   followRate,
   recenterDelay,
   dt,
 }) {
   const manualYaw = cameraYaw + manualDelta;
-  if (manualDelta !== 0 || !moving || idleSeconds < recenterDelay) return manualYaw;
-  return dampAngle(manualYaw, playerYaw, followRate, dt);
+  if (manualDelta !== 0 || !moving || speedFraction <= 0.07 || idleSeconds <= recenterDelay) return manualYaw;
+  const error = shortestArc(manualYaw, playerYaw);
+  const authority = smoothstep(Math.abs(error), 0.1, 0.55);
+  const heading = smoothstep(Math.cos(error), -0.35, 0.75);
+  const resume = smoothstep(idleSeconds - recenterDelay, 0, 0.7);
+  const rate = (0.25 + 0.6 * speedFraction + 0.55 * sprint) * followRate;
+  return manualYaw + error * (1 - Math.exp(-rate * authority * heading * resume * dt));
 }
 
 export function heroLookAhead(playerPos, velocity, distance, referenceSpeed) {

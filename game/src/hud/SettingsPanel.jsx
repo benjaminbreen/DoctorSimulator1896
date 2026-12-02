@@ -6,7 +6,7 @@ import { useEffect, useReducer, useState } from 'react';
 import { useDismissableOverlay } from './useDismissableOverlay.js';
 import { EyebrowArrow } from './chrome.jsx';
 import {
-  getSoundState, subscribeSound, setSoundMuted, setMasterVolume, setSfxVolume,
+  getSoundState, subscribeSound, setSoundMuted, setMasterVolume, setSfxVolume, setAmbienceVolume,
 } from '../audio/sound.js';
 import './settings.css';
 
@@ -23,6 +23,7 @@ const GRAPHICS_QUALITY = [
 const PAINT_STYLES = [
   { value: 'off', label: 'Off' },
   { value: 'hopper-light', label: 'Light' },
+  { value: 'illustrated', label: 'Illustrated' },
   { value: 'hopper', label: 'Hopper' },
   { value: 'hopper-planes', label: 'Planes' },
   { value: 'hopper-strokes', label: 'Brush' },
@@ -140,6 +141,7 @@ export default function SettingsPanel({ open, onClose, runtime, worldClock }) {
     setSoundMuted(false);
     setMasterVolume(0.8);
     setSfxVolume(0.85);
+    setAmbienceVolume(0.8);
     bump();
   };
 
@@ -215,6 +217,15 @@ export default function SettingsPanel({ open, onClose, runtime, worldClock }) {
               onChange={tune('fov')}
               format={(value) => `${Math.round(value)}°`}
             />
+            <SliderRow
+              label="Field of view indoors"
+              min={40}
+              max={85}
+              step={1}
+              value={values.interiorFov}
+              onChange={tune('interiorFov')}
+              format={(value) => `${Math.round(value)}°`}
+            />
             <ToggleRow
               label="Shadows"
               on={values.shadowsEnabled}
@@ -249,6 +260,15 @@ export default function SettingsPanel({ open, onClose, runtime, worldClock }) {
               step={0.05}
               value={sound.sfxVolume}
               onChange={setSfxVolume}
+              format={percentOf(1)}
+            />
+            <SliderRow
+              label="Surroundings"
+              min={0}
+              max={1}
+              step={0.05}
+              value={sound.ambienceVolume}
+              onChange={setAmbienceVolume}
               format={percentOf(1)}
             />
             <ToggleRow

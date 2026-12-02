@@ -2,6 +2,7 @@
 // box would not do. Framework-free, so zones and tests both read it.
 
 import { modelSize } from './modelPacks.js';
+import { woodFinish } from './mouldings.js';
 
 // Books that stand on a shelf, spine out, and the loose stacks that fill the
 // gaps. The pack was split per book by scripts/models/convert-pack.mjs.
@@ -53,6 +54,7 @@ export function bookcase(id, x, z, yaw, options = {}) {
       size: size.map(round),
       yaw,
       color,
+      ...woodFinish(color),
       ...extra,
     });
   };
@@ -157,6 +159,7 @@ export function screen(id, x, z, yaw, options = {}) {
         yaw: leafYaw,
         color,
         collider: false,
+        ...(color === frameColor ? woodFinish(color) : {}),
       });
     };
     // Two stiles, a top and bottom rail, then the panel inside them.
@@ -1031,4 +1034,74 @@ export function reagentBottleRack(id, x, y, z, options = {}) {
     occupiedSlots: slots.map((slot) => slot.index + 1),
     parts,
   }];
+}
+
+// What lies on a working doctor's desk: a leather blotter with letters and a
+// half-written page on it, a brass inkstand with two wells and a dip pen,
+// and a few reference volumes at the end. `y` is the desk top. In the local
+// frame the writer sits on -z, so the inkstand is the far side from them.
+export function deskSet(id, x, y, z, yaw = 0) {
+  const origin = [x, y, z];
+  const items = [];
+  const box = (suffix, offset, size, color, extra = {}) => items.push({
+    id: `${id}-${suffix}`,
+    kind: 'furniture',
+    position: place(origin, [offset[0], offset[1] + size[1] / 2, offset[2]], yaw),
+    size: size.map(round),
+    yaw: yaw + (extra.turn ?? 0),
+    color,
+    collider: false,
+    ...extra,
+  });
+  box('blotter', [0, 0, 0], [0.56, 0.006, 0.4], '#2e3b2c', { roughness: 0.75 });
+  for (const side of [-1, 1]) box(`blotter-end-${side}`, [side * 0.27, 0, 0], [0.035, 0.009, 0.4], '#3a2416', { roughness: 0.5 });
+  box('page', [-0.02, 0.006, 0.02], [0.21, 0.0015, 0.28], '#ece4d0', { turn: 0.08, roughness: 0.9 });
+  box('letter', [0.14, 0.006, -0.06], [0.2, 0.0015, 0.13], '#e2d8c0', { turn: -0.22, roughness: 0.9 });
+  box('envelope', [0.16, 0.0075, -0.08], [0.15, 0.002, 0.09], '#d8c9a4', { turn: -0.3, roughness: 0.9 });
+  // The inkstand: a brass tray, two square glass wells with brass caps, and
+  // the pen laid in the groove in front of them.
+  box('inkstand', [-0.02, 0, 0.29], [0.28, 0.018, 0.13], '#8a6b2e', { finish: 'brassAged' });
+  for (const side of [-1, 1]) {
+    box(`well-${side}`, [side * 0.07, 0.018, 0.31], [0.055, 0.05, 0.055], '#1c2226', { roughness: 0.15, metalness: 0.1 });
+    box(`cap-${side}`, [side * 0.07, 0.068, 0.31], [0.04, 0.012, 0.04], '#8a6b2e', { finish: 'brass' });
+  }
+  box('pen', [-0.02, 0.018, 0.235], [0.17, 0.009, 0.009], '#1a1410', { roughness: 0.4 });
+  // Books lying flat at the end of the desk, the top one open-spined.
+  const stack = 'elegan_old_book_pack__Book_pack_5';
+  const [sx, sy, sz] = modelSize(stack);
+  items.push({
+    id: `${id}-books`,
+    kind: 'furniture',
+    model: stack,
+    position: place(origin, [0.52, 0, -0.18], yaw),
+    size: [sx, sy, sz],
+    yaw: yaw + 0.35,
+    collider: false,
+  });
+  return items;
+}
+
+// A bentwood hat stand by the door with the doctor's silk hat on a peg.
+export function hatStand(id, x, z, options = {}) {
+  const height = options.height ?? 1.85;
+  const items = [];
+  const part = (suffix, position, size, extra = {}) => items.push({
+    id: `${id}-${suffix}`, kind: 'furniture', position: position.map(round), size: size.map(round),
+    yaw: 0, color: '#2c1d12', roughness: 0.45, collider: false,
+    ...(extra.color ? {} : { finish: woodFinish('#2c1d12').finish, tint: woodFinish('#2c1d12').tint }), ...extra,
+  });
+  part('pole', [x, height / 2, z], [0.045, height, 0.045], { shape: 'cylinder' });
+  for (let leg = 0; leg < 4; leg += 1) {
+    const angle = leg * Math.PI / 2 + 0.4;
+    part(`foot-${leg}`, [x + Math.cos(angle) * 0.17, 0.02, z + Math.sin(angle) * 0.17], [0.36, 0.035, 0.035], { yaw: -angle });
+  }
+  for (let peg = 0; peg < 4; peg += 1) {
+    const angle = peg * Math.PI / 2;
+    part(`peg-${peg}`, [x + Math.cos(angle) * 0.1, height - 0.16, z + Math.sin(angle) * 0.1], [0.2, 0.025, 0.025], { yaw: -angle });
+  }
+  // The silk hat crowns the stand: black plush, a band, a curled brim.
+  part('hat-crown', [x, height + 0.085, z], [0.15, 0.15, 0.15], { shape: 'cylinder', color: '#121214', roughness: 0.35 });
+  part('hat-brim', [x, height + 0.012, z], [0.28, 0.012, 0.25], { shape: 'cylinder', color: '#121214', roughness: 0.35 });
+  part('hat-band', [x, height + 0.035, z], [0.155, 0.03, 0.155], { shape: 'cylinder', color: '#1d1d22', roughness: 0.6 });
+  return items;
 }

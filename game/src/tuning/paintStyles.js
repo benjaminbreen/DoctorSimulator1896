@@ -5,6 +5,10 @@
 export const PAINT_STYLES = {
   off: null,
   'hopper-light': { label: 'Hopper, light', values: {} },
+  illustrated: {
+    label: 'Illustrated',
+    values: { hopperRenderScale: 1, hopperSunBoost: 1.10, hopperFillCut: 0 },
+  },
   // The first Hopper look: heavier paint, broader brush.
   hopper: {
     label: 'Hopper, full',

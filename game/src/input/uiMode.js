@@ -44,6 +44,10 @@ export function setZoneLoading(value) {
   loadingZone = Boolean(value);
 }
 
+export function isZoneLoading() {
+  return loadingZone;
+}
+
 export function setConsultationMode(value) {
   consultation = Boolean(value);
 }

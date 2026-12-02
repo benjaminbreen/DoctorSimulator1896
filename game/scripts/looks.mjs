@@ -38,6 +38,11 @@ const VIEWPOINTS = [
   { id: 'office-evening', zone: 'consulting-office', at: [1.2, 1.2], yaw: 0, hour: 20.5 },
   { id: 'waiting-room', zone: 'waiting-room', at: [1.4, 2.2], yaw: 0 },
   { id: 'laboratory', zone: 'cattell-lab', at: [1.2, 4.4], yaw: 0 },
+  { id: 'laboratory-west', zone: 'cattell-lab', at: [1.5, 1.5], yaw: 1.9, pitch: 0.05 },
+  { id: 'foyer', zone: 'foyer', at: [0, 4.25], yaw: 0 },
+  { id: 'hotel-lobby', zone: 'new-netherland-lobby', at: [-5.4, 0], yaw: -1.57 },
+  { id: 'club-lobby', zone: 'metropolitan-club-lobby', at: [6.2, 0], yaw: 1.57 },
+  { id: 'office-wide', zone: 'consulting-office', at: [0, 4], yaw: 0 },
   { id: 'consultation', zone: 'consulting-office', patient: 'Carmela Russo', hud: true },
 ];
 

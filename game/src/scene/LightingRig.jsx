@@ -2,10 +2,14 @@ import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { useFrame, useThree } from '@react-three/fiber';
 import { damp, degToRad } from '../movement/mathUtils.js';
+import { solarRamps } from '../world/solar.js';
 import { portalDimming } from '../world/windowDressing.js';
 import { examinationFocus, examinationPresentation } from '../consultation/examPresentation.js';
 import { consultationSeatFraming } from '../consultation/seatFraming.js';
 import { gameDebug } from '../debug.js';
+
+const paintedSky = new THREE.Color('#f3deb9');
+const paintedPaper = new THREE.Color('#f5ddc4');
 
 // Sun offset outside a window: the hole normal rotated by azimuth, tilted up
 // by elevation.
@@ -33,6 +37,12 @@ const SHADOW_PORTALS = 1;
 // dark, because a portal light is light that has already come through the
 // glass and should not be blocked by the shell a second time.
 const SHADOW_EXTENT = 4.5;
+// In a room with baked bounce light the dark the ceiling casts is filled by
+// the bake, so the box can take in the whole room and the sun lands only in
+// its patch. The windows that cast no shadow are then turned down, since
+// unshadowed they only lit the room evenly from end to end.
+const BAKED_SHADOW_EXTENT = 9;
+const BAKED_UNSHADOWED = 0.25;
 
 // Smooth deterministic flicker in roughly [-1, 1].
 function flickerNoise(time, seed) {
@@ -110,12 +120,15 @@ export default function LightingRig({
     // Seated conversation needs fresh shadows at 30 Hz, not every 60 Hz paint.
     // Walking, examinations, and loading keep full-rate shadow updates.
     shadowElapsed.current += delta;
-    const seated = consultationSeatFraming() && !examinationPresentation();
+    const seat = consultationSeatFraming();
+    const seated = seat && !examinationPresentation();
     if (!seated || !gameDebug.stats.boot.complete || shadowElapsed.current + 0.0001 >= 1 / 30) {
       gl.shadowMap.needsUpdate = true;
       shadowElapsed.current = seated ? shadowElapsed.current % (1 / 30) : 0;
     }
     const values = runtime.values;
+    const illustrated = values.paintStyle === 'illustrated';
+    const daylight = illustrated ? solarRamps(values.timeOfDay, values.dayOfYear).daylight : 0;
     const time = state.clock.elapsedTime;
     const exam = examBlend.current = damp(
       examBlend.current,
@@ -125,27 +138,32 @@ export default function LightingRig({
     );
     // `scale` lets a zone dim the panel's global fill without the panel
     // losing meaning. Gas-lit interiors use very little.
+    // Baked bounce light stands in for most of the flat fill on the shell.
+    // Furniture is not baked and keeps the environment light and the lamps.
+    const fill = gameDebug.bakedRoom ? 1 - 0.8 * Math.min(1, values.bakedLight ?? 1) : 1;
     if (ambientRef.current) {
-      ambientRef.current.intensity = values.ambientIntensity * (config.ambient.scale ?? 1)
-        * (1 - exam * 0.86);
+      ambientRef.current.intensity = fill * values.ambientIntensity * (config.ambient.scale ?? 1)
+        * (1 - exam * 0.86) * (illustrated ? 1.14 : 1);
     }
     if (hemisphereRef.current) {
-      hemisphereRef.current.intensity = values.hemisphereIntensity * (config.hemisphere.scale ?? 1)
-        * (1 - exam * 0.88);
+      hemisphereRef.current.intensity = fill * values.hemisphereIntensity * (config.hemisphere.scale ?? 1)
+        * (1 - exam * 0.88) * (illustrated ? 1.48 : 1);
     }
 
-    // The exam pair only spends light when the reading is up; the rest of the
-    // time both spots idle at zero and cost nothing.
-    const focusPoint = examinationFocus();
-    if (focusPoint && exam > 0.001) {
+    // The illustrated conversation borrows the examination lamps at lower
+    // intensity. Their positions follow the seated patient.
+    const focusPoint = examinationFocus() ?? (illustrated && seated ? seat.target : null);
+    if (focusPoint && (illustrated || exam > 0.001)) {
       examTarget.position.set(...focusPoint);
       if (examKeyRef.current) {
         examKeyRef.current.position.set(focusPoint[0] - 1.4, focusPoint[1] + 0.82, focusPoint[2] - 1.35);
-        examKeyRef.current.intensity = 11 * exam;
+        examKeyRef.current.intensity = 11 * exam + (illustrated && seated ? (2.4 + 3.0 * daylight) * (1 - exam) : 0);
+        examKeyRef.current.color.set('#ffc57a');
+        if (illustrated) examKeyRef.current.color.lerp(paintedPaper, .76);
       }
       if (examRimRef.current) {
         examRimRef.current.position.set(focusPoint[0] + 1.1, focusPoint[1] + 1.0, focusPoint[2] + 1.2);
-        examRimRef.current.intensity = 6 * exam;
+        examRimRef.current.intensity = 6 * exam + (illustrated && seated ? 1.65 * (1 - exam) : 0);
       }
     } else {
       if (examKeyRef.current) examKeyRef.current.intensity = 0;
@@ -161,9 +179,17 @@ export default function LightingRig({
         portal.hole.position[1] + offset[1] * 4,
         portal.hole.position[2] + offset[2] * 4,
       );
+      const extent = gameDebug.bakedRoom ? BAKED_SHADOW_EXTENT : SHADOW_EXTENT;
+      const shadowCamera = light.shadow.camera;
+      if (portal.casts && shadowCamera.right !== extent) {
+        Object.assign(shadowCamera, { left: -extent, right: extent, top: extent, bottom: -extent, far: extent * 3 });
+        shadowCamera.updateProjectionMatrix();
+      }
       light.intensity = portal.intensity * values.windowIntensity * portal.dimming
-        * (1 - exam * 0.95);
+        * (gameDebug.bakedRoom && !portal.casts ? BAKED_UNSHADOWED : 1)
+        * (1 - exam * 0.95) * (illustrated ? (portal.casts ? .84 + .62 * daylight : .82) : 1);
       light.color.set(values.windowColor);
+      if (illustrated && portal.casts) light.color.lerp(paintedSky, .54 * daylight);
       light.castShadow = values.shadowsEnabled && portal.casts;
       light.shadow.radius = values.shadowRadius;
     });
@@ -185,8 +211,7 @@ export default function LightingRig({
 
   return (
     <group>
-      {/* The examination pair: warm key from the doctor's side, cool rim from
-          behind, both unshadowed. Zero intensity outside the reading. */}
+      {/* The examination and illustrated consultation share this warm key and cool rim. */}
       <primitive object={examTarget} />
       <spotLight
         ref={examKeyRef}

@@ -34,6 +34,8 @@ import { bookcase } from './furnishings.js';
 import { blueprintMouldings } from './mouldings.js';
 
 const BENCH = 0.9;
+// Benches oiled and darkened by use, not fresh deal.
+const BENCH_FINISH = { finishTint: '#8a6a48' };
 
 export function cattellLabItems(blueprint, lighting) {
   const { width: W, depth: D, ceiling: H } = blueprint.dimensions;
@@ -45,11 +47,11 @@ export function cattellLabItems(blueprint, lighting) {
 
   // Benches: two under the windows, one down each party wall, and an island
   // across the middle of the room.
-  add(labBench('bench-window-w', -2.2, nz + 0.42, 0, { length: 3.4 }));
-  add(labBench('bench-window-e', 2.2, nz + 0.42, 0, { length: 3.4 }));
-  add(labBench('bench-east', ex - 0.4, -0.6, Math.PI / 2, { length: 4.4 }));
-  add(labBench('bench-west', wx + 0.4, -1.4, Math.PI / 2, { length: 3.2 }));
-  add(labBench('bench-island', 0, 2.2, 0, { length: 3.0, depth: 0.9 }));
+  add(labBench('bench-window-w', -2.2, nz + 0.42, 0, { ...BENCH_FINISH, length: 3.4 }));
+  add(labBench('bench-window-e', 2.2, nz + 0.42, 0, { ...BENCH_FINISH, length: 3.4 }));
+  add(labBench('bench-east', ex - 0.4, -0.6, Math.PI / 2, { ...BENCH_FINISH, length: 4.4 }));
+  add(labBench('bench-west', wx + 0.4, -1.4, Math.PI / 2, { ...BENCH_FINISH, length: 3.2 }));
+  add(labBench('bench-island', 0, 2.2, 0, { ...BENCH_FINISH, length: 3.0, depth: 0.9 }));
 
   // Timing apparatus, on the east bench and out of the walking line. The
   // chronoscope, its key, and the battery and coil that drive them.
@@ -150,12 +152,14 @@ export function cattellLabItems(blueprint, lighting) {
     add(pendantLamp(`pendant-${z}`, 0, H, z, { drop: 0.85 }));
   }
 
-  // Plain joinery: skirting, a picture rail, and a cornice. No dado and no
-  // frieze — a laboratory wall took one coat of distemper.
+  // Plain joinery: skirting, a chair rail over an oil-painted dado, a picture
+  // rail and a cornice. No frieze; above the dado the wall is distemper.
   add(
     blueprintMouldings(blueprint, {
       trim: lighting.materials.trim,
       ceiling: lighting.materials.ceiling,
+      dado: true,
+      dadoPaint: '#5d6655',
       pictureRail: 3.5,
     }),
   );

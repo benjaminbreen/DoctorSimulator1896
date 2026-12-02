@@ -270,6 +270,9 @@ function createArchFillGeometry(width, height, depth) {
     bevelEnabled: false,
     curveSegments: 16,
   });
+  // The entrance and the glazed arches share artwork sized to the opening.
+  const uv = geometry.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / width + .5, uv.getY(i) / height);
   geometry.computeVertexNormals();
   geometry.computeBoundingBox();
   return geometry;
@@ -1208,6 +1211,66 @@ export default function NewNetherlandHotel({ item, runtime }) {
     materials.lampHalo.opacity = 0.11 + dusk * 0.13;
     materials.roomSoft.emissiveIntensity = 0.06 + dusk * 0.5;
   });
+
+  useLayoutEffect(() => {
+    if (!runtime) return undefined;
+    const surfaces = [
+      [materials.door, 'entrance', DOOR],
+      [materials.archGlassDim, 'parlour', '#171d1c'],
+      [materials.archGlass, 'linen', '#202827'],
+      [materials.foliage, 'boxwood', '#263d2c', '#c4d0b5'],
+      [materials.foliageLight, 'boxwood', '#38533a', '#dfe5c2'],
+      [materials.foliageShade, 'boxwood', '#1c3023', '#a3b5a4'],
+    ];
+    const paintings = new Map();
+    // Identical shade heights give away the repeated bays. Vary them on the
+    // existing instances, keeping both ends of each painted pane attached.
+    for (const material of [materials.archGlass, materials.archGlassDim]) {
+      material.onBeforeCompile = (shader) => {
+        shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', `#include <uv_vertex>
+          #if defined(USE_MAP) && defined(USE_INSTANCING)
+            float bay = fract(dot(instanceMatrix[3].xyz, vec3(.157, .081, .347)));
+            if (bay > .5) vMapUv.x = 1. - vMapUv.x;
+            vMapUv.y += (bay - .5) * .9 * vMapUv.y * (1. - vMapUv.y);
+          #endif`);
+      };
+    }
+    let mounted = true;
+    const palette = (style) => {
+      const printed = style === 'illustrated';
+      for (const [material, name, plainColor, tint = '#ffffff'] of surfaces) {
+        let texture = paintings.get(name);
+        if (printed && !texture) {
+          texture = new THREE.TextureLoader().load(`/textures/new-netherland/illustrated-${name}.webp`, () => {
+            if (mounted && runtime.values.paintStyle === 'illustrated') palette('illustrated');
+          });
+          texture.colorSpace = THREE.SRGBColorSpace;
+          if (name === 'boxwood') texture.wrapS = THREE.RepeatWrapping;
+          paintings.set(name, texture);
+        }
+        const map = printed && texture.image?.width ? texture : null;
+        if (material.map !== map) {
+          material.map = map;
+          if (name === 'boxwood') material.flatShading = !map;
+          material.needsUpdate = true;
+        }
+        material.color.set(map ? tint : plainColor);
+      }
+      materials.base.color.set(printed ? '#e0bea4' : '#ca947b');
+      materials.base.bumpScale = printed ? .045 : .095;
+      materials.baseTrim.color.set(printed ? '#b08b71' : '#97614c');
+      materials.baseTrim.bumpScale = printed ? .04 : .075;
+      materials.arcadeTrim.color.set(printed ? '#b58d70' : '#987057');
+      materials.bronze.color.set(printed ? '#bc9356' : '#a47731');
+    };
+    palette(runtime.values.paintStyle);
+    const unsubscribe = runtime.onChange((id, value) => { if (id === 'paintStyle') palette(value); });
+    return () => {
+      mounted = false;
+      unsubscribe();
+      for (const texture of paintings.values()) texture.dispose();
+    };
+  }, [materials, runtime]);
 
   const geometry = useMemo(() => {
     const unitBox = new THREE.BoxGeometry(1, 1, 1);

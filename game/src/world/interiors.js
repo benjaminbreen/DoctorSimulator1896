@@ -9,7 +9,7 @@
 
 import { facadeLayoutForFace, doorWorld } from './facade.js';
 import { pickModel, modelSize, fixtureBurners, pickSurfaces, looseMass } from './victorianCatalog.js';
-import { friezeBand, ceilingPanel } from './mouldings.js';
+import { friezeBand, ceilingPanel, woodFinish } from './mouldings.js';
 import { pickPainting } from './paintings.js';
 
 // Size classes. `base` is [width, depth] in meters; the per-class tuning
@@ -464,6 +464,7 @@ export function generateInterior(building, values = {}) {
     furniture.push({
       id, kind: 'furniture', position: [round(x), round(y), round(z)],
       size: [round(sx), round(sy), round(sz)], yaw: 0, color, collider: false,
+      ...(color === palette.trim ? woodFinish(color) : {}),
     });
   };
   // Runs are [alongCentre, length] pairs per wall; the south wall breaks
@@ -617,6 +618,9 @@ export function generateInterior(building, values = {}) {
       // colors above so a row of parlors is not one wallpaper.
       wallTexture: surfaces.wall,
       floorTexture: surfaces.floor,
+      // Pine in a tenement, oak in a parlor, narrow oak in a mansion.
+      floorBoardWidth: humble ? 0.14 : grand ? 0.064 : 0.083,
+      floorRoughness: humble ? 0.8 : 0.6,
     },
   };
 

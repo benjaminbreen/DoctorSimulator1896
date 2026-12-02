@@ -28,6 +28,8 @@ const KNOWN_FEATURES = [
   'ground-grime',
   'carousel',
   'swan-boat',
+  'wheelman',
+  'staged-event',
   'sheep-flock',
   'park-edging',
   'checkers-tables',

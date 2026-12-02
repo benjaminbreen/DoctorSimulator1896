@@ -42,6 +42,7 @@ import { SAILOR_BOY_ROUTE } from '../world/sailorBoy.js';
 import { terrainHeight } from '../world/terrain.js';
 import { deriveRoom, validateBlueprint } from '../world/blueprint.js';
 import { dressWindows } from '../world/windowDressing.js';
+import { illustration } from './hopperShading.js';
 import { solarRamps } from '../world/solar.js';
 import { gameDebug } from '../debug.js';
 import { getInteraction } from '../world/interaction.js';
@@ -57,6 +58,7 @@ import { createAdaptiveDprController } from './adaptiveDpr.js';
 import { warmPatient } from './parkPreload.js';
 import { prepareStage } from './prepareStage.js';
 import { createFrameTiming } from './frameTiming.js';
+import Soundscape from './Soundscape.jsx';
 
 const Pushcarts = lazy(() => import('./Pushcarts.jsx'));
 const Room = lazy(() => import('./Room.jsx'));
@@ -265,8 +267,9 @@ function FrameSettings({ runtime, look, exposureBase, exterior, graphicsQuality,
     // still uses the ordinary tuning value.
     const heroOwnsFov = values.cameraMode === 'hero' && !gameDebug.freeCamera;
     const framingOwnsFov = Boolean(getInteraction().using?.framing || consultationSeatFraming());
-    if (!heroOwnsFov && !framingOwnsFov && camera.fov !== values.fov) {
-      camera.fov = values.fov;
+    const baseFov = exterior ? values.fov : values.interiorFov;
+    if (!heroOwnsFov && !framingOwnsFov && camera.fov !== baseFov) {
+      camera.fov = baseFov;
       camera.updateProjectionMatrix();
     }
     const measuring = Boolean(gameDebug.stats.boot.playable) && globalThis.document?.visibilityState !== 'hidden';
@@ -386,6 +389,28 @@ export default function GameCanvas({
 // Applies rebuild-mode renderer params on each zone mount; the context usually
 // persists on desktop, so this replaces what onCreated used to do there.
 function RendererZoneSettings({ runtime, postEnabled }) {
+  const scene = useThree((state) => state.scene);
+  useLayoutEffect(() => {
+    const before = scene.onBeforeRender;
+    const after = scene.onAfterRender;
+    const previous = [];
+    scene.onBeforeRender = function (...args) {
+      before.apply(this, args);
+      previous.push(illustration.value[0], illustration.value[1]);
+      const on = runtime.values.paintStyle === 'illustrated';
+      illustration.value[0] = Number(on);
+      illustration.value[1] = Number(on && postEnabled && !!args[0].getRenderTarget());
+    };
+    scene.onAfterRender = function (...args) {
+      illustration.value[1] = previous.pop();
+      illustration.value[0] = previous.pop();
+      after.apply(this, args);
+    };
+    return () => {
+      scene.onBeforeRender = before;
+      scene.onAfterRender = after;
+    };
+  }, [scene, runtime, postEnabled]);
   const gl = useThree((state) => state.gl);
   useEffect(() => {
     gameDebug.renderer = gl;
@@ -715,6 +740,7 @@ function SceneContents({
     <>
       <RendererZoneSettings runtime={runtime} postEnabled={graphics.postEnabled} />
       <WorldClockStep clock={worldClock} runtime={runtime} />
+      {!shotMode && <Soundscape zoneId={zoneId} zone={zone} room={room} runtime={runtime} />}
       <FrameSettings
         runtime={runtime}
         look={look}
@@ -810,7 +836,7 @@ function SceneContents({
             {/* The shell: walls, floor, gaslight, and a player who can stand
                 on it. Everything else arrives on top of a room already up. */}
             <Stage active stage={0} onRendered={onStageRendered}>
-              <Room room={room} lighting={lighting} />
+              <Room room={room} lighting={lighting} runtime={runtime} />
               {office && <>
                 <FurnitureColliders items={room.furnitureBoxes} />
                 <ExaminePicker room={room} zone={zone} />
@@ -846,7 +872,7 @@ function SceneContents({
               <SootStains room={room} />
               {/* A room placed in the built world sees the real thing; a
                   standalone one gets a procedural sky and skyline. */}
-              {!zone.interior?.building && zoneId !== 'dane-hall' && (
+              {!zone.interior?.building && !zone.outlook && zoneId !== 'dane-hall' && (
                 <WindowSky holes={room.openingHoles} room={room} runtime={runtime} />
               )}
               {zone.interior?.building && (
@@ -855,6 +881,16 @@ function SceneContents({
                   building={zone.interior.building}
                   runtime={runtime}
                   anchor={zone.interior.viewAnchor}
+                />
+              )}
+              {zone.outlook && (
+                <WindowView
+                  holes={room.windowHoles}
+                  building={zone.outlook.building}
+                  runtime={runtime}
+                  anchor={zone.outlook.anchor}
+                  wallNormal={zone.outlook.wallNormal}
+                  storey={zone.outlook.storey}
                 />
               )}
               {/* Glass over the view, curtains over the glass. */}

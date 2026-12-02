@@ -228,9 +228,22 @@ export function buildHeadwear(look={}){
     if(style.form==='bonnet'){
       const p=mesh.geometry.attributes.position;
       for(let i=0;i<p.count;i++){
-        const x=p.getX(i),z=p.getZ(i),angle=Math.atan2(x,z),gather=id==='work-bonnet'?(1+Math.sin(angle*18))*.0018:Math.sin(angle*18)*.0017;
-        const fold=gather*Math.pow(Math.hypot(x,z)/R,3);
-        p.setXYZ(i,x+Math.sin(angle)*fold,p.getY(i)+fold*.4,z+Math.cos(angle)*fold);
+        const x=p.getX(i), z=p.getZ(i), angle=Math.atan2(x,z);
+        const radius=Math.hypot(x,z)/R;
+        const gather=id==='work-bonnet'?(1+Math.sin(angle*18))*.0018:Math.sin(angle*18)*.0017;
+        const hem=gather*radius**3;
+        let fullness=0;
+        if(id==='work-bonnet'){
+          // The gathered linen has room to billow between the hem and crown.
+          // Ease it back to the fitted shape at the forehead and under the ties.
+          const span=smooth(.15,.70,radius)*(1-smooth(.83,1,radius));
+          const pleat=7*angle+.95*Math.sin(3*angle+.4)+1.8*(1-radius);
+          const ridge=(.5+.5*Math.cos(pleat))**1.6;
+          const back=(1-Math.cos(angle))*.5;
+          fullness=(.002+.009*ridge)*span*(.6+.65*back);
+        }
+        const outward=hem+fullness*radius;
+        p.setXYZ(i,x+Math.sin(angle)*outward,p.getY(i)+hem*.4+fullness,z+Math.cos(angle)*outward);
       }mesh.geometry.computeVertexNormals();
     }
     if(['top','flat','peaked'].includes(style.form)){

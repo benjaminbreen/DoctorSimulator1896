@@ -1,0 +1,112 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Bicycle check</title>
+    <style>
+      body { margin: 0; background: #8f9a8c; }
+      canvas { display: block; }
+    </style>
+  </head>
+  <body>
+    <script type="module">
+      // Judge the safety bicycle and its rider outside the game.
+      //   ?view=side|quarter|front|rear|top|hands|feet
+      //   ?rider=strawhat-pedestrian   (none: bicycle only)
+      //   ?height=1.73   ?d=1.3 freeze at this many metres travelled
+      //   ?speed=7       ?pose=0 leave the rider in his bind pose
+      import * as THREE from 'three';
+      import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+      import { MeshoptDecoder } from 'meshoptimizer';
+      import { getKTX2Loader } from './src/scene/ktx2.js';
+      import { buildSafetyBicycle } from './src/scene/safetyBicycle.js';
+      import { createWheelman } from './src/scene/wheelman.js';
+
+      const params = new URLSearchParams(location.search);
+      const renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      document.body.appendChild(renderer.domElement);
+
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color('#aab4ad');
+      scene.add(new THREE.HemisphereLight('#f4f1e6', '#5d5a4c', 1.5));
+      const sun = new THREE.DirectionalLight('#fff3d6', 3);
+      sun.position.set(-3, 6, 2.5);
+      sun.castShadow = true;
+      sun.shadow.mapSize.set(2048, 2048);
+      Object.assign(sun.shadow.camera, { left: -3, right: 3, top: 3, bottom: -3, near: 0.5, far: 20 });
+      scene.add(sun);
+      const ground = new THREE.Mesh(
+        new THREE.PlaneGeometry(40, 40),
+        new THREE.MeshStandardMaterial({ color: '#b9ab8c', roughness: 1 }),
+      );
+      ground.rotation.x = -Math.PI / 2;
+      ground.receiveShadow = true;
+      scene.add(ground);
+
+      const bike = buildSafetyBicycle();
+      scene.add(bike.group);
+
+      let rider = null;
+      const riderName = params.get('rider') ?? 'strawhat-pedestrian';
+      if (riderName !== 'none') {
+        const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).setKTX2Loader(getKTX2Loader(renderer));
+        const gltf = await loader.loadAsync(`/models/${riderName}.glb`);
+        const figure = gltf.scene;
+        figure.scale.setScalar(Number(params.get('height') ?? 1.73));
+        figure.traverse((node) => {
+          if (!node.isMesh) return;
+          node.castShadow = true;
+          node.frustumCulled = false;
+        });
+        if (params.get('pose') === '0') {
+          figure.position.x = 1;
+          scene.add(figure);
+          new THREE.AnimationMixer(figure).clipAction(gltf.animations[0]).play().getMixer().update(0);
+        } else {
+          bike.group.add(figure);
+          rider = createWheelman(figure, bike, gltf.animations[0]);
+        }
+      }
+
+      const camera = new THREE.PerspectiveCamera(32, 16 / 9, 0.05, 100);
+      const VIEWS = {
+        side: [[-4.6, 1.0, 0], [0, 0.85, 0]],
+        offside: [[4.6, 1.0, 0], [0, 0.85, 0]],
+        quarter: [[-2.9, 1.5, 3.3], [0, 0.8, 0]],
+        front: [[0, 1.1, 4.8], [0, 0.85, 0]],
+        rear: [[1.6, 1.5, -4], [0, 0.85, 0]],
+        top: [[0, 5.5, 0.01], [0, 0.6, 0]],
+        figure: [[1, 1.0, 4.2], [1, 0.9, 0]],
+        hands: [[-0.9, 1.25, 1.2], [0, 0.85, 0.35]],
+        feet: [[-1.5, 0.5, 0.5], [0, 0.35, -0.1]],
+      };
+      const [from, at] = VIEWS[params.get('view')] ?? VIEWS.quarter;
+      camera.position.set(...from);
+      camera.lookAt(...at);
+      function resize() {
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+      }
+      window.addEventListener('resize', resize);
+      resize();
+
+      const frozen = params.has('d') ? Number(params.get('d')) : null;
+      const speed = Number(params.get('speed') ?? (frozen === null ? 7 : 0));
+      const clock = new THREE.Clock();
+      let distance = frozen ?? 0;
+      renderer.setAnimationLoop(() => {
+        if (frozen === null) distance += clock.getDelta() * speed;
+        bike.update(distance, speed, Number(params.get('steer') ?? 0));
+        rider?.update();
+        renderer.render(scene, camera);
+        window.bikeReady = true;
+        window.rig = { scene, bike, THREE };
+      });
+    </script>
+  </body>
+</html>

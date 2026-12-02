@@ -22,8 +22,12 @@ function probeTexture(colors, windowColor, gaslightColor) {
   const context = canvas.getContext('2d');
 
   // Equirectangular: the top row of the image is straight up.
+  // The ceiling is only lit by what bounces up to it, so it is darker than
+  // its paint. At full paint colour every waxed floor reflected it as a grey
+  // haze at grazing angles.
+  const ceiling = `#${new THREE.Color(colors.ceiling ?? '#cfc6b4').multiplyScalar(0.5).getHexString()}`;
   const bands = [
-    [0, 0.34, colors.ceiling ?? '#cfc6b4'],
+    [0, 0.34, ceiling],
     [0.34, 0.66, colors.wall ?? '#8d8371'],
     [0.66, 1, colors.floor ?? '#4a3524'],
   ];

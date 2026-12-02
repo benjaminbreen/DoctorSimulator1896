@@ -46,6 +46,7 @@ export default function CameraRig({ room, runtime, look, keyboard, heightAt = nu
     lastOrbitTime: -Infinity,
   });
   const cycleLatch = useRef(true);
+  const recenterLatch = useRef(false);
   const lastMode = useRef(null);
   const occlusionBoxes = useMemo(
     () => [
@@ -171,11 +172,12 @@ export default function CameraRig({ room, runtime, look, keyboard, heightAt = nu
 
       // An examination holds its long lens: the wheel dollies instead, so the
       // object's perspective does not change as you draw closer.
+      const baseFov = room.exterior ? values.fov : values.interiorFov;
       const fovTarget = kind === 'seat'
-        ? (using?.kind === 'seat' ? framing.fov ?? values.fov : seatFov())
+        ? (using?.kind === 'seat' ? framing.fov ?? baseFov : seatFov())
         : kind === 'examine'
-          ? framing.fov ?? values.fov
-          : instrumentFov(framing.fov ?? values.fov);
+          ? framing.fov ?? baseFov
+          : instrumentFov(framing.fov ?? baseFov);
       const nextFov = damp(camera.fov, fovTarget, 9, dt);
       if (camera.fov !== nextFov) {
         camera.fov = nextFov;
@@ -187,13 +189,13 @@ export default function CameraRig({ room, runtime, look, keyboard, heightAt = nu
       gameDebug.player.visible = framing.showPlayer === true;
       return;
     }
-    if (focusRef.current.armed) {
-      // Coming back out: seed the boom from where the camera actually is, so
-      // it eases home instead of snapping.
+    const leavingFocus = focusRef.current.armed;
+    if (leavingFocus) {
       focusRef.current.armed = false;
       smoothedRef.current = null;
-      if (camera.fov !== values.fov) {
-        camera.fov = values.fov;
+      const baseFov = room.exterior ? values.fov : values.interiorFov;
+      if (camera.fov !== baseFov) {
+        camera.fov = baseFov;
         camera.updateProjectionMatrix();
       }
     }
@@ -242,7 +244,7 @@ export default function CameraRig({ room, runtime, look, keyboard, heightAt = nu
         look.set(look.look.yaw, hero.pitch);
         hero.lastLookYaw = look.look.yaw;
         hero.lastLookRevision = look.look.revision ?? 0;
-        hero.lastOrbitTime = frame.clock.elapsedTime;
+        hero.lastOrbitTime = -Infinity;
       }
       lastMode.current = mode;
     }
@@ -309,9 +311,25 @@ export default function CameraRig({ room, runtime, look, keyboard, heightAt = nu
       return;
     }
 
+    const recenter = keyboard.state.recenterCamera && !recenterLatch.current;
+    recenterLatch.current = keyboard.state.recenterCamera;
+    if (recenter) {
+      const facing = gameDebug.player.yaw;
+      look.set(facing, look.look.pitch);
+      // A deliberate recenter can reverse the boom by 180 degrees. Start at
+      // the new angle so the eye never travels through the doctor's face.
+      smoothedRef.current = null;
+      const hero = heroRef.current;
+      hero.yaw = facing;
+      hero.lastLookYaw = facing;
+      hero.lastLookRevision = look.look.revision;
+      hero.lastOrbitTime = -Infinity;
+    }
+
     // Shoulder remains a direct mouse orbit. Hero holds a world-space yaw so
     // a manual orbit stays put, then recentres only after movement resumes.
     let yaw = look.look.yaw;
+    let pitch = look.look.pitch;
     let side = values.shoulderSide;
     let up = values.shoulderUp;
     let back = values.shoulderBack;
@@ -319,7 +337,7 @@ export default function CameraRig({ room, runtime, look, keyboard, heightAt = nu
     let positionDamping = values.positionDamping;
     let yDamping = values.yDamping;
     let occlusionReturn = values.occlusionReturn;
-    let collisionRadius = 0;
+    let collisionRadius = camera.near;
     let lookPoint = playerPos;
     if (mode === 'hero') {
       const hero = heroRef.current;
@@ -334,34 +352,36 @@ export default function CameraRig({ room, runtime, look, keyboard, heightAt = nu
 
       const velocity = gameDebug.player.velocity ?? [0, 0, 0];
       const speed = Math.hypot(velocity[0], velocity[2]);
+      const speedFraction = clamp(speed / Math.max(0.01, values.runSpeed), 0, 1);
+      const runBlend = clamp((speed - values.walkSpeed) / Math.max(values.runSpeed - values.walkSpeed, 0.01), 0, 1);
+      const idleSeconds = frame.clock.elapsedTime - hero.lastOrbitTime;
       hero.yaw = heroFollowYaw({
-        cameraYaw: hero.yaw,
-        playerYaw: gameDebug.player.yaw,
-        manualDelta,
-        idleSeconds: frame.clock.elapsedTime - hero.lastOrbitTime,
-        moving: speed > 0.15,
-        followRate: values.heroFollowRate,
-        recenterDelay: values.heroRecenterDelay,
-        dt,
+        cameraYaw: hero.yaw, playerYaw: gameDebug.player.yaw, manualDelta,
+        idleSeconds, moving: speed > 0.15, speedFraction, sprint: runBlend,
+        followRate: values.heroFollowRate, recenterDelay: values.heroRecenterDelay, dt,
       });
+      if (speedFraction > 0.07 && idleSeconds > values.heroRecenterDelay) {
+        const resume = THREE.MathUtils.smoothstep(idleSeconds - values.heroRecenterDelay, 0, 0.7);
+        look.look.pitch = damp(look.look.pitch, values.heroDefaultPitch, speedFraction * 1.15 * resume, dt);
+      }
       hero.pitch = look.look.pitch;
+      pitch = clamp(hero.pitch * 0.82 - 0.02, -0.36, 1);
       yaw = hero.yaw;
       side = values.heroSide;
-      up = values.heroUp;
-      back = values.heroBack;
+      up = values.heroUp + 0.12 * runBlend;
+      back = values.heroBack + 0.55 * runBlend;
       zoom = values.heroZoom;
       positionDamping = values.heroPositionDamping;
       yDamping = values.heroYDamping;
       occlusionReturn = values.heroOcclusionReturn;
       collisionRadius = values.heroCollisionRadius;
-      lookPoint = heroLookAhead(playerPos, velocity, values.heroLookAhead, values.walkSpeed);
+      lookPoint = heroLookAhead(playerPos, velocity, values.heroLookAhead, values.runSpeed);
 
-      const runBlend = clamp(
-        (speed - values.walkSpeed) / Math.max(values.runSpeed - values.walkSpeed, 0.01),
-        0,
-        1,
-      );
-      const heroFov = values.heroFov + values.heroRunFovBoost * runBlend;
+      // Indoors the hero lens narrows by as much as the ordinary one does.
+      const indoorTrim = room.exterior ? 0 : values.fov - values.interiorFov;
+      const targetFov = values.heroFov - indoorTrim + values.heroRunFovBoost * runBlend;
+      const heroFov = smoothedRef.current && Math.abs(targetFov - camera.fov) > 0.015
+        ? damp(camera.fov, targetFov, 5, dt) : targetFov;
       if (camera.fov !== heroFov) {
         camera.fov = heroFov;
         camera.updateProjectionMatrix();
@@ -377,20 +397,48 @@ export default function CameraRig({ room, runtime, look, keyboard, heightAt = nu
     side = responsiveBoom.side;
     back = responsiveBoom.back;
 
-    // Zoom scales the whole boom, so the framing angle holds as it dollies.
+    const reach = Math.max(0.75, back * zoom);
+    const close = 1 - THREE.MathUtils.smoothstep(reach, 0.95, 2.6);
+    // Frame the road past the shoulder from behind, and centre the face as
+    // the player orbits in front. Both offsets are in camera space.
+    const behind = (1 + Math.cos(yaw - gameDebug.player.yaw)) / 2;
+    const aspectScale = Math.min(1, viewportSize.width / Math.max(1, viewportSize.height));
+    const shoulder = 0.27 * Math.sign(side) * aspectScale * close * behind;
     const anchor = [lookPoint[0], playerPos[1] + postureHeight, lookPoint[2]];
     const cameraPlayerPos = [
       playerPos[0],
-      playerPos[1] + postureHeight - ANCHOR_HEIGHT,
+      playerPos[1] + postureHeight,
       playerPos[2],
     ];
+    anchor[0] += (playerPos[0] - lookPoint[0]) * close + Math.cos(yaw) * shoulder;
+    anchor[1] += (0.12 * behind - 0.08) * close;
+    anchor[2] += (playerPos[2] - lookPoint[2]) * close - Math.sin(yaw) * shoulder;
+
+    // Carry close framing with the body during a reversal. Even a few frames
+    // of ordinary follow lag can carry a portrait camera into the head.
+    const previous = smoothedRef.current;
+    if (close > 0 && previous?.playerX !== undefined) {
+      const dx = (playerPos[0] - previous.playerX) * close;
+      const dz = (playerPos[2] - previous.playerZ) * close;
+      previous.eye[0] += dx;
+      previous.eye[2] += dz;
+      previous.look[0] += dx;
+      previous.look[2] += dz;
+    }
+    // Young Darwin carries the eye and the aim on the same eased pivot.
+    // Leading only the aim makes the doctor slew across the screen on turns.
+    if (mode === 'hero' && smoothedRef.current && !leavingFocus) {
+      const pivot = smoothedRef.current.look;
+      anchor[0] = damp(pivot[0], anchor[0], positionDamping * 13 / 12, dt);
+      anchor[1] = damp(pivot[1], anchor[1], yDamping, dt);
+      anchor[2] = damp(pivot[2], anchor[2], positionDamping * 13 / 12, dt);
+    }
     const eyeTarget = computeEyeTarget({
-      playerPos: cameraPlayerPos,
-      yaw,
-      pitch: look.look.pitch,
+      playerPos: anchor,
+      yaw, pitch,
       side: side * zoom,
-      up: up * zoom,
-      back: back * zoom,
+      up: (up - ANCHOR_HEIGHT) * zoom,
+      back: reach,
     });
 
     // Ground clamp before the occlusion ray, so steep upward pitches cannot
@@ -401,36 +449,39 @@ export default function CameraRig({ room, runtime, look, keyboard, heightAt = nu
     const minEyeY = groundY + 0.22;
     if (eyeTarget[1] < minEyeY) eyeTarget[1] = minEyeY;
 
-    const full = Math.hypot(eyeTarget[0] - anchor[0], eyeTarget[1] - anchor[1], eyeTarget[2] - anchor[2]);
-    const allowed = occlusionLimit(anchor, eyeTarget, occlusionBoxes, {
-      padding: values.collisionPadding,
-      minDistance: values.minDistance,
-      radius: collisionRadius,
-    });
-
     let smoothed = smoothedRef.current;
     if (!smoothed) {
-      smoothed = smoothedRef.current = { eye: [...eyeTarget], look: [...anchor], distance: allowed };
+      smoothed = smoothedRef.current = {
+        eye: leavingFocus ? camera.position.toArray() : [...eyeTarget],
+        look: leavingFocus ? focusRef.current.target.toArray() : [...anchor],
+        distance: null,
+      };
     }
-    const pullLambda = allowed < smoothed.distance ? values.occlusionPullIn : occlusionReturn;
-    smoothed.distance = damp(smoothed.distance, allowed, pullLambda, dt);
+    smoothed.playerX = playerPos[0];
+    smoothed.playerZ = playerPos[2];
+    // Test the damped eye that this frame will display. Testing the ideal
+    // boom first lets the eye swing through the jamb while catching up.
+    smoothed.eye[0] = damp(smoothed.eye[0], eyeTarget[0], positionDamping, dt);
+    smoothed.eye[1] = damp(smoothed.eye[1], eyeTarget[1], yDamping, dt);
+    smoothed.eye[2] = damp(smoothed.eye[2], eyeTarget[2], positionDamping, dt);
+    if (mode === 'hero' && !leavingFocus) {
+      smoothed.look = anchor;
+    } else {
+      smoothed.look[0] = damp(smoothed.look[0], anchor[0], positionDamping * 1.4, dt);
+      smoothed.look[1] = damp(smoothed.look[1], anchor[1], yDamping * 1.5, dt);
+      smoothed.look[2] = damp(smoothed.look[2], anchor[2], positionDamping * 1.4, dt);
+    }
 
-    const scale = full > 1e-6 ? smoothed.distance / full : 1;
-    const target = [
-      anchor[0] + (eyeTarget[0] - anchor[0]) * scale,
-      anchor[1] + (eyeTarget[1] - anchor[1]) * scale,
-      anchor[2] + (eyeTarget[2] - anchor[2]) * scale,
-    ];
-
-    // Vertical damped separately and softer, so ground bumps do not bounce the frame.
-    smoothed.eye[0] = damp(smoothed.eye[0], target[0], positionDamping, dt);
-    smoothed.eye[1] = damp(smoothed.eye[1], target[1], yDamping, dt);
-    smoothed.eye[2] = damp(smoothed.eye[2], target[2], positionDamping, dt);
-    smoothed.look[0] = damp(smoothed.look[0], anchor[0], positionDamping * 1.4, dt);
-    smoothed.look[1] = damp(smoothed.look[1], anchor[1], yDamping * 1.5, dt);
-    smoothed.look[2] = damp(smoothed.look[2], anchor[2], positionDamping * 1.4, dt);
-
-    camera.position.set(smoothed.eye[0], smoothed.eye[1], smoothed.eye[2]);
+    const dx = smoothed.eye[0] - cameraPlayerPos[0];
+    const dy = smoothed.eye[1] - cameraPlayerPos[1];
+    const dz = smoothed.eye[2] - cameraPlayerPos[2];
+    const full = Math.hypot(dx, dy, dz);
+    smoothed.distance = occlusionLimit(cameraPlayerPos, smoothed.eye, occlusionBoxes, {
+      padding: values.collisionPadding, minDistance: values.minDistance, radius: collisionRadius,
+      previous: smoothed.distance, pullIn: values.occlusionPullIn, returnRate: occlusionReturn, dt,
+    });
+    const scale = full > 0 ? smoothed.distance / full : 0;
+    camera.position.set(cameraPlayerPos[0] + dx * scale, cameraPlayerPos[1] + dy * scale, cameraPlayerPos[2] + dz * scale);
     camera.lookAt(smoothed.look[0], smoothed.look[1], smoothed.look[2]);
     gameDebug.stats.cameraYaw = yaw;
     gameDebug.stats.cameraDistance = smoothed.distance;

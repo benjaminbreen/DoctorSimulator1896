@@ -125,3 +125,25 @@ test('hero look-ahead follows horizontal velocity and stays bounded', () => {
   assert.deepEqual(heroLookAhead([2, 3, 4], [0, 0, 0], 0.65, 4), [2, 3, 4]);
   assert.deepEqual(heroLookAhead([2, 3, 4], [0, 0, -8], 0.65, 4), [2, 3, 3.35]);
 });
+
+test('Darwin follow holds a reverse view and eases into a sideways orbit', () => {
+  const settings = { cameraYaw: 0, moving: true, idleSeconds: 6, recenterDelay: 3.2,
+    speedFraction: 0.44, followRate: 1, dt: 1 / 60 };
+  const step = (playerYaw, overrides = {}) => heroFollowYaw({ ...settings, playerYaw, ...overrides });
+  assert.equal(step(Math.PI), 0);
+  assert.equal(step(0.08), 0);
+  assert.equal(step(Math.PI / 2, { speedFraction: 0.05 }), 0);
+  const sideways = step(Math.PI / 2);
+  assert.ok(sideways > 0 && sideways < 0.005);
+  assert.ok(step(Math.PI / 3, { speedFraction: 1, sprint: 1 }) > step(Math.PI / 3));
+  assert.ok(step(Math.PI / 2, { idleSeconds: 3.3 }) < sideways / 10);
+});
+
+test('a lagging eye stays in front of a close jamb, then eases out into the doorway', () => {
+  const jamb = { position: [0.5, 1, 0.28], size: [0.6, 2, 0.2] };
+  const settings = { padding: 0.25, minDistance: 1.5, previous: 3, pullIn: 20, returnRate: 3, dt: 1 / 60 };
+  const limited = occlusionLimit([0.23, 1, 0], [0.7, 1, 3], [jamb], settings);
+  assert.ok(limited > 0 && limited < 0.18);
+  const leaving = occlusionLimit([0, 1, 0], [0, 1, 3], [jamb], { ...settings, previous: limited });
+  assert.ok(leaving > limited && leaving < 0.45);
+});

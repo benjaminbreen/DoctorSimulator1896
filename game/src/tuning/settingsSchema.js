@@ -6,7 +6,7 @@ export const STARTING_ZONE = 'central-park';
 export const STARTING_TIME = 9.5;
 
 export const settingsSchema = {
-  version: 13,
+  version: 14,
   groups: [
     {
       id: 'world',
@@ -87,12 +87,12 @@ export const settingsSchema = {
       id: 'camera',
       label: 'Camera',
       parameters: [
-        { id: 'cameraMode', label: 'Camera mode (M cycles)', type: 'select', options: ['shoulder', 'first', 'overhead', 'hero'], default: 'shoulder' },
+        { id: 'cameraMode', label: 'Camera (M cycles, V recenters)', type: 'select', options: ['shoulder', 'first', 'overhead', 'hero'], default: 'shoulder' },
         { id: 'shoulderSide', label: 'Shoulder side', type: 'range', min: -2, max: 2, step: 0.05, default: 1.05 },
         { id: 'shoulderUp', label: 'Shoulder up', type: 'range', min: 0.5, max: 4, step: 0.05, default: 2.55 },
         { id: 'shoulderBack', label: 'Shoulder back', type: 'range', min: 1, max: 8, step: 0.05, default: 4 },
         // Scales the whole boom. The mouse wheel writes this same value.
-        { id: 'cameraZoom', label: 'Camera zoom', type: 'range', min: 0.35, max: 2.5, step: 0.01, default: 0.69 },
+        { id: 'cameraZoom', label: 'Camera zoom', type: 'range', min: 0.18, max: 2.5, step: 0.01, default: 0.69 },
         { id: 'pitchMin', label: 'Pitch min', type: 'range', min: -1.4, max: 0, step: 0.01, default: -0.48 },
         { id: 'pitchMax', label: 'Pitch max', type: 'range', min: 0, max: 1.55, step: 0.01, default: 1.45 },
         { id: 'positionDamping', label: 'Position damping', type: 'range', min: 1, max: 20, step: 0.1, default: 10.2 },
@@ -104,6 +104,9 @@ export const settingsSchema = {
         { id: 'minDistance', label: 'Min distance', type: 'range', min: 0.5, max: 3, step: 0.05, default: 1.5 },
         { id: 'collisionPadding', label: 'Collision padding', type: 'range', min: 0.05, max: 0.8, step: 0.01, default: 0.33 },
         { id: 'fov', label: 'Field of view', type: 'range', min: 30, max: 90, step: 1, default: 66 },
+        // Indoors the outdoor lens made every room look like an empty hall,
+        // with the ceiling a quarter of the frame. Rooms keep their size.
+        { id: 'interiorFov', label: 'Field of view indoors', type: 'range', min: 30, max: 90, step: 1, default: 52 },
         { id: 'overheadHeight', label: 'Overhead height', type: 'range', min: 8, max: 45, step: 0.5, default: 16 },
         // Overhead gets its own wheel range: 16 x 16 = 256m, enough to frame
         // the whole park for map cross-reference.
@@ -113,12 +116,12 @@ export const settingsSchema = {
         { id: 'heroSide', label: 'Hero side', type: 'range', min: -1, max: 1, step: 0.05, default: 0.25 },
         { id: 'heroUp', label: 'Hero height', type: 'range', min: 1.2, max: 3.5, step: 0.05, default: 2.05 },
         { id: 'heroBack', label: 'Hero distance', type: 'range', min: 2, max: 7, step: 0.05, default: 4.2 },
-        { id: 'heroZoom', label: 'Hero zoom', type: 'range', min: 0.65, max: 1.6, step: 0.01, default: 1 },
+        { id: 'heroZoom', label: 'Hero zoom', type: 'range', min: 0.14, max: 1.6, step: 0.01, default: 1 },
         { id: 'heroDefaultPitch', label: 'Hero starting pitch', type: 'range', min: -0.3, max: 0.6, step: 0.01, default: 0 },
         { id: 'heroFov', label: 'Hero field of view', type: 'range', min: 45, max: 75, step: 1, default: 60 },
         { id: 'heroRunFovBoost', label: 'Hero running FOV +', type: 'range', min: 0, max: 10, step: 0.5, default: 4 },
         { id: 'heroFollowRate', label: 'Hero follow rate', type: 'range', min: 0.5, max: 8, step: 0.1, default: 3.5 },
-        { id: 'heroRecenterDelay', label: 'Hero recenter delay', type: 'range', min: 0, max: 3, step: 0.05, default: 0.9 },
+        { id: 'heroRecenterDelay', label: 'Hero recenter delay', type: 'range', min: 0, max: 5, step: 0.05, default: 0.9 },
         { id: 'heroLookAhead', label: 'Hero look-ahead', type: 'range', min: 0, max: 2, step: 0.05, default: 0.65 },
         { id: 'heroPositionDamping', label: 'Hero follow damping', type: 'range', min: 1, max: 20, step: 0.1, default: 9 },
         { id: 'heroYDamping', label: 'Hero vertical damping', type: 'range', min: 0.5, max: 15, step: 0.1, default: 5 },
@@ -138,6 +141,8 @@ export const settingsSchema = {
         { id: 'gaslightIntensity', label: 'Gaslight', type: 'range', min: 0, max: 3, step: 0.05, default: 2.25 },
         { id: 'gaslightFlicker', label: 'Gaslight flicker ×', type: 'range', min: 0, max: 3, step: 0.05, default: 1.2 },
         { id: 'gaslightColor', label: 'Gaslight color', type: 'color', default: '#ffb45e' },
+        // Bounce light baked into room shells (scene/bakedLight.js). 0 skips the bake.
+        { id: 'bakedLight', label: 'Baked bounce light', type: 'range', min: 0, max: 3, step: 0.05, default: 1 },
         { id: 'interiorEnvIntensity', label: 'Interior reflections', type: 'range', min: 0, max: 2, step: 0.05, default: 0.5 },
         { id: 'glassSheen', label: 'Window glass sheen', type: 'range', min: 0, max: 2, step: 0.05, default: 0.7 },
         { id: 'glassGrime', label: 'Window glass dirt', type: 'range', min: 0, max: 1, step: 0.05, default: 1 },
@@ -289,8 +294,8 @@ export const settingsSchema = {
         // White is a no-op multiplier; anything else tints the finished image.
         { id: 'gradeTint', label: 'Tint', type: 'color', default: '#ffffff' },
         // Choosing a style writes its preset over the paint sliders below
-        // (tuning/paintStyles.js). 'hopper-light' is the schema defaults.
-        { id: 'paintStyle', label: 'Paint style', type: 'select', options: ['off', 'hopper-light', 'hopper', 'hopper-planes', 'hopper-strokes', 'seurat'], default: 'hopper-light' },
+        // (tuning/paintStyles.js). The slider baselines describe Light.
+        { id: 'paintStyle', label: 'Paint style', type: 'select', options: ['off', 'hopper-light', 'illustrated', 'hopper', 'hopper-planes', 'hopper-strokes', 'seurat'], default: 'illustrated' },
         // Expanded neurasthenia (scene/stageSet.js): above 82 nerves the world
         // drains into a dark stage set with a follow spot. The preview slider
         // forces the effect at any nerve level, for looking at it.

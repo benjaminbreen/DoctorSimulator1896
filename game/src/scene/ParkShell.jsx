@@ -6,13 +6,14 @@ import TreeField from './TreeField.jsx';
 import { instanced } from './lib/instances.js';
 import { identifyLandmark } from '../world/landmarkInformation.js';
 import { solarRamps } from '../world/solar.js';
-import { crownGeometry, crownMaterial, roundedTree } from './roundedTrees.js';
+import { crownGeometry, crownMaterial, clusteredBarkMaterial, clusteredTrunkGeometry, roundedTree } from './roundedTrees.js';
 import { gameDebug } from '../debug.js';
 
 const box = new THREE.BoxGeometry();
 const trunk = new THREE.CylinderGeometry(.34, .55, 1, 7);
+const clusteredTrunk = clusteredTrunkGeometry();
 const crown = crownGeometry();
-const smoothCrown = crownGeometry(3, .14);
+const clusteredCrown = crownGeometry(1, .14, true);
 const surface = new THREE.MeshStandardMaterial({ roughness: .95 });
 // A little sheen at a glancing angle; a full sky reflection reads as paper.
 const windows = new THREE.MeshStandardMaterial({ color: '#23252a', roughness: .3, envMapIntensity: .18 });
@@ -21,6 +22,7 @@ const litWindows = new THREE.MeshStandardMaterial({ color: '#23252a', roughness:
 const leaves = crownMaterial();
 const softLeaves = crownMaterial(true);
 const bark = new THREE.MeshStandardMaterial({ roughness: 1 });
+let clusteredBark;
 const paint = new THREE.Color();
 
 function tint(value) {
@@ -97,9 +99,14 @@ function buildShell(items, treeGroups, propGroups) {
     for (const item of trees) {
       const tree = roundedTree(item, clustered);
       trunks.push(tree.trunk);
+      if (tree.branches) trunks.push(...tree.branches);
       crowns.push(...tree.crowns);
     }
-    add('trees:' + species, [batch(trunk, bark, trunks), batch(clustered ? smoothCrown : crown, clustered ? softLeaves : leaves, crowns)]);
+    if (clustered) clusteredBark ??= clusteredBarkMaterial();
+    add('trees:' + species, [
+      batch(clustered ? clusteredTrunk : trunk, clustered ? clusteredBark : bark, trunks),
+      batch(clustered ? clusteredCrown : crown, clustered ? softLeaves : leaves, crowns),
+    ]);
   }
   for (const [model, placements] of Object.entries(propGroups)) {
     const props = [];

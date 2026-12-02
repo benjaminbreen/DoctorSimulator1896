@@ -233,6 +233,15 @@ test('performance and lighting defaults migrate while custom settings survive', 
 
 test('choosing a paint style resets the paint sliders to that style', () => {
   const runtime = createTuningRuntime(settingsSchema);
+  assert.equal(runtime.values.paintStyle, 'illustrated');
+  assert.equal(runtime.values.hopperRenderScale, 1);
+  runtime.applyPreset({ values: { paintStyle: 'hopper-light', hopperMix: .82 } });
+  assert.equal(runtime.values.paintStyle, 'hopper-light');
+  assert.equal(runtime.values.hopperRenderScale, .75);
+  assert.equal(runtime.values.hopperMix, .82);
+  runtime.resetToDefaults();
+  assert.equal(runtime.values.paintStyle, 'illustrated');
+  assert.equal(runtime.values.hopperRenderScale, 1);
   runtime.set('paintStyle', 'seurat');
   assert.equal(runtime.values.paintMethod, 'dots');
   runtime.set('hopperMix', 0.9);
@@ -249,4 +258,13 @@ test('a stored profile with paint off moves to the light Hopper default', () => 
   const migrate = values => migrateStoredTuning({ schemaVersion: 11, values }, settingsSchema).values;
   assert.deepEqual(migrate({ paintStyle: 'off', hopperMix: 0.7, walkSpeed: 3 }), { paintStyle: 'hopper-light', walkSpeed: 3 });
   assert.equal(migrate({ paintStyle: 'hopper', hopperMix: 0.3 }).hopperMix, 0.3);
+});
+
+test('the old park camera adopts the wider view and keeps a custom zoom', () => {
+  const { values } = migrateStoredTuning({ schemaVersion: 13, values: {
+    zone: 'central-park', heroBack: 4.2, heroZoom: 1.3, heroRecenterDelay: 0.9,
+  } }, settingsSchema);
+  assert.equal(values.heroBack, 5.9);
+  assert.equal(values.heroZoom, 1.3);
+  assert.equal(values.heroRecenterDelay, 3.2);
 });

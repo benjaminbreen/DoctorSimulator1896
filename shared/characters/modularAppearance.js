@@ -127,7 +127,14 @@ float identityLuma = dot(diffuseColor.rgb, vec3(.2126, .7152, .0722));
 float identityStrand = clamp(pow(max(identityLuma, .0001)/.045, .72), .22, 2.3);
 float identityGrey = modularGray;
 vec3 identityHair = mix(modularHair, vec3(.32, .31, .29), identityGrey)*identityStrand;
-diffuseColor.rgb = mix(diffuseColor.rgb, identityHair, modularHairEnabled);`
+diffuseColor.rgb = mix(diffuseColor.rgb, identityHair, modularHairEnabled);
+#ifdef HOPPER_SHADING
+  if (illustration.x > .5) {
+    float lockValue = dot(diffuseColor.rgb, vec3(.2126, .7152, .0722));
+    float ribbon = smoothstep(.032, .095, lockValue);
+    diffuseColor.rgb *= .93 + .15 * ribbon;
+  }
+#endif`
           : kind === 'eyes' ? `
 #ifdef USE_MAP
 float identityIrisDistance = min(length((vMapUv-modularEyeCenters.xy)/modularEyeRadius), length((vMapUv-modularEyeCenters.zw)/modularEyeRadius));
@@ -141,6 +148,15 @@ vec2 identityEyeA = (vMapUv-modularEyeCenters.xy)/modularEyeRadius, identityEyeB
 vec2 identityEye = dot(identityEyeA,identityEyeA) < dot(identityEyeB,identityEyeB) ? identityEyeA : identityEyeB;
 float identityLidShade = min(.55, .36*smoothstep(-.7,.6,-identityEye.y)+.26*smoothstep(1.1,2.0,abs(identityEye.x)));
 diffuseColor.rgb *= 1.0-identityLidShade*vec3(.92,1.0,1.04);
+#ifdef HOPPER_SHADING
+  if (illustration.x > .5) {
+    float irisRim = 1. - smoothstep(.045, .16 + fwidth(identityIrisDistance), abs(identityIrisDistance - .93));
+    diffuseColor.rgb *= 1. - .33 * irisRim;
+    vec2 glintUV = identityEye - vec2(-.27, .31);
+    float glint = 1. - smoothstep(.065, .15 + fwidth(identityIrisDistance), length(glintUV));
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.94, .85, .71), .76 * glint);
+  }
+#endif
 #endif`
             : `
 diffuseColor.rgb *= modularNativeSkinGain;
@@ -151,6 +167,12 @@ diffuseColor.rgb = mix(diffuseColor.rgb,identitySkin,identitySkinMask);
 float identityBrow = vModularBrow*(1.0-smoothstep(.025,.12,identityLuma))*modularHairEnabled;
 vec3 identityBrowColor = mix(modularHair*.5,vec3(.15),modularGray*.6)*clamp(identityLuma/.025,.3,1.4);
 diffuseColor.rgb = mix(diffuseColor.rgb,identityBrowColor,identityBrow*.8);
+#ifdef HOPPER_SHADING
+  if (illustration.x > .5) {
+    diffuseColor.rgb *= 1. - .18 * identityBrow;
+    ${name === 'Patient_Lips' ? 'diffuseColor.rgb *= vec3(.99, .84, .86);' : ''}
+  }
+#endif
 float identityFineHair = 0.0;
 #ifdef USE_MAP
 // Fine short hairs at the part and below the hairline, in the hair's average
@@ -174,7 +196,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb,identityPartHair,identityFineHair);`}
         if (kind === 'skin') shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_fragment>',
           '#include <lights_physical_fragment>\nmaterial.specularColor *= 1.0-identityFineHair; material.specularF90 *= 1.0-identityFineHair;');
       };
-      material.customProgramCacheKey = () => `modular-appearance-v12-${kind}-${name === 'Carmela_HairPart'}-${Boolean(material.userData.crownHairLoss)}`;
+      material.customProgramCacheKey = () => `modular-appearance-v13-${kind}-${name === 'Carmela_HairPart'}-${name === 'Patient_Lips'}-${Boolean(material.userData.crownHairLoss)}`;
       material.needsUpdate = true;
     }
   });

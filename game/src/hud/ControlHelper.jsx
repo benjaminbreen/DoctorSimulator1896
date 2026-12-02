@@ -52,7 +52,7 @@ export default function ControlHelper({ hidden = false, zone }) {
         && (event.type === 'wheel' || event.buttons === 1)) setLooked(true);
     };
     const onViewKey = (event) => {
-      if (event.code === 'KeyM' && !FORM_TAGS.has(event.target?.tagName)
+      if ((event.code === 'KeyM' || event.code === 'KeyV') && !FORM_TAGS.has(event.target?.tagName)
         && !event.target?.isContentEditable) setLooked(true);
     };
     window.addEventListener('keydown', onViewKey);
@@ -126,6 +126,8 @@ export default function ControlHelper({ hidden = false, zone }) {
         <b>Scroll</b> to zoom
         <span className="control-helper__sep">·</span>
         <kbd>M</kbd> changes view
+        <span className="control-helper__sep">·</span>
+        <kbd>V</kbd> recenters
       </p>
 
       {!fastTravelUsed && zone !== 'dane-hall' && (

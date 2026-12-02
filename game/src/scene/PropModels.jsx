@@ -20,6 +20,7 @@ import { itemBoxes, boxDensity } from '../physics/propBodies.js';
 // intention — the piece could not be seen at all. The Victorian fireplace
 // ships this way, which is why no room that placed a hearth ever had one.
 function repairOpacity(material) {
+  if (material.name === 'ChairSmall2') material.defines = { ...material.defines, ILLUSTRATED_BROCADE: 1 };
   if (material.opacity === 0 && !material.alphaMap) {
     material.transparent = false;
     material.opacity = 1;

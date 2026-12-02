@@ -83,7 +83,11 @@ vec3 clothMappedNormal(vec2 uv,vec3 n,vec3 pos){vec3 m=texture2D(clothNormalMap,
 `+shader.fragmentShader;
     shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
 vec3 clothP=vClothPosition*clothRepeat,clothW=clothWeights();
-diffuseColor.rgb*=mix(vec3(1.0),clothSample(clothAlbedo,clothP,clothW)/.855,clothEnabled);`);
+float weaveAmount = clothEnabled;
+#ifdef HOPPER_SHADING
+weaveAmount *= 1.0 - .60 * illustration.x;
+#endif
+diffuseColor.rgb*=mix(vec3(1.0),clothSample(clothAlbedo,clothP,clothW)/.855,weaveAmount);`);
     shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
 roughnessFactor*=mix(1.0,clothSample(clothRoughness,clothP,clothW).g,clothEnabled);`);
     shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>

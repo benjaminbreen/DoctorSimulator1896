@@ -76,9 +76,11 @@
   "exposureBase": 1.0,
   "materials": {
     "wall": "#9d968a",
-    "floor": "#7a6a52",
+    "floor": "#5c4430",
     "ceiling": "#eceee9",
     "trim": "#4a4038",
-    "floorTexture": "victorian/WoodenFloor_02"
+    "floorTexture": "procedural/boards",
+    "floorBoardWidth": 0.14,
+    "floorRoughness": 0.86
   }
 }

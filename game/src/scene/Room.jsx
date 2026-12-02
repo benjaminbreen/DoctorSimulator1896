@@ -2,11 +2,15 @@ import { useEffect, useMemo } from 'react';
 import * as THREE from 'three';
 import { useLoader } from '@react-three/fiber';
 import { RigidBody, CuboidCollider } from '@react-three/rapier';
-import { lobbyMosaicTexture, netherlandMosaicTexture, woodTexture, plasterTexture, marbleSurface } from './textures.js';
+import { lobbyMosaicTexture, netherlandMosaicTexture, woodTexture, plasterTexture, marbleSurface, boardFloorSurface, BOARD_TILE } from './textures.js';
 import { freezeStaticTransforms } from './lib/staticScene.js';
 import { propTexture } from './propMaterials.js';
 import { surfaceUrl } from '../world/victorianCatalog.js';
+import { woodFinish } from '../world/mouldings.js';
+import PropMaterial from './PropMaterial.jsx';
+import { useBakedLight } from './bakedLight.js';
 
+const wallpaperDefines = { ILLUSTRATED_WALLPAPER: 1 };
 // Door-leaf wood, repeated to the leaf's size. Shared across mounts.
 const doorMapCache = new Map();
 function doorMap(width, height) {
@@ -136,6 +140,22 @@ function useLoaderMaps(wallName, floorName) {
   }, [wall, floor, wallName, floorName]);
 }
 
+// The board floor's shared maps, repeated to one floor's size. The clones
+// share the canvas, so only these small wrappers are per room.
+function boardMaps(colors, width, depth) {
+  const shared = boardFloorSurface(colors.floor, {
+    boardWidth: colors.floorBoardWidth, roughness: colors.floorRoughness,
+  });
+  const set = {};
+  for (const name of ['map', 'roughnessMap', 'bumpMap']) {
+    const texture = shared[name].clone();
+    texture.repeat.set(width / BOARD_TILE, depth / BOARD_TILE);
+    texture.needsUpdate = true;
+    set[name] = texture;
+  }
+  return set;
+}
+
 // Joinery around an opening. Not a flat band: a period casing is a wide
 // outer architrave with a bead standing proud of it, a head that oversails
 // the jambs, and — on a window — a projecting sill with an apron under it.
@@ -181,10 +201,10 @@ function OpeningFrame({ hole, color }) {
       {parts.map((part, index) => (
         <mesh key={index} position={part.position} castShadow>
           <boxGeometry args={part.size} />
-          {/* Joinery was painted or varnished and reads glossy against flat
-              wallpaper. The contrast in sheen does more for the period than
-              either surface does alone. */}
-          <meshStandardMaterial color={color} roughness={0.42} />
+          {/* Varnished joinery reads glossy against flat wallpaper. The
+              contrast in sheen does more for the period than either surface
+              does alone. */}
+          <PropMaterial item={{ ...woodFinish(color), size: part.size, roughness: 0.42 }} />
         </mesh>
       ))}
       {hole.type === 'door' && hole.blocked && <DoorLeaves hole={hole} />}
@@ -195,11 +215,17 @@ function OpeningFrame({ hole, color }) {
 // Room shell: meshes and fixed colliders both come from the derived blueprint
 // boxes, so they can never drift apart. Exterior zones let Terrain own the
 // ground; only blockers and any walls remain here.
-export default function Room({ room, lighting }) {
+export default function Room({ room, lighting, runtime }) {
   const colors = lighting.materials;
   // Generated interiors name a seamless surface from the Victorian pack;
   // hand-authored rooms fall back to the canvas textures.
   const packMaps = useLoaderMaps(colors.wallTexture, colors.floorTexture);
+  const baked = useBakedLight(room, lighting, runtime);
+  // A shell box takes the baked atlas geometry once the bake has arrived.
+  const shellGeometry = (box) => (baked?.geometries.get(box.id)
+    ? <primitive object={baked.geometries.get(box.id)} attach="geometry" />
+    : <boxGeometry args={box.size} />);
+  const lightMap = baked?.texture ?? null;
   const floorMap = useMemo(() => {
     if (room.exterior) return null;
     // Marble floors are drawn once at the floor's real size — slab joints
@@ -211,6 +237,9 @@ export default function Room({ room, lighting }) {
         slabGrid: 1.45,
         roughnessBase: 0.3,
       });
+    }
+    if (colors.floorTexture === 'procedural/boards') {
+      return boardMaps(colors, room.floor.size[0], room.floor.size[2]);
     }
     const mosaic =
       colors.floorTexture === 'procedural/lobby-mosaic' ||
@@ -231,6 +260,9 @@ export default function Room({ room, lighting }) {
   // at the doorway.
   const patchFloorMaps = useMemo(() => {
     if (room.exterior || !room.floorPatches?.length) return [];
+    if (colors.floorTexture === 'procedural/boards') {
+      return room.floorPatches.map((patch) => boardMaps(colors, patch.size[0], patch.size[2]));
+    }
     const source = packMaps.floor ?? woodTexture(colors.floor);
     const tile = packMaps.floor ? 1.6 : 2.4;
     return room.floorPatches.map((patch) => {
@@ -238,13 +270,13 @@ export default function Room({ room, lighting }) {
       texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
       texture.repeat.set(patch.size[0] / tile, patch.size[2] / tile);
       texture.needsUpdate = true;
-      return texture;
+      return { map: texture };
     });
   }, [room, colors, packMaps]);
   useEffect(() => {
     if (!patchFloorMaps.length) return undefined;
     return () => {
-      for (const texture of patchFloorMaps) texture.dispose();
+      for (const set of patchFloorMaps) for (const texture of Object.values(set)) texture.dispose();
     };
   }, [patchFloorMaps]);
   // A box's UVs run 0..1 per face whatever its size, so one shared repeat
@@ -318,7 +350,7 @@ export default function Room({ room, lighting }) {
       </RigidBody>
       {!room.exterior && (
         <mesh position={room.floor.position} receiveShadow>
-          <boxGeometry args={room.floor.size} />
+          {shellGeometry(room.floor)}
           {/* Pack textures already carry their colour, so they go untinted;
               variety comes from which one the room picked. */}
           {/* Waxed boards: enough sheen to carry a window's reflection down
@@ -326,35 +358,47 @@ export default function Room({ room, lighting }) {
           <meshStandardMaterial
             map={floorMap?.map ?? null}
             roughnessMap={floorMap?.roughnessMap ?? null}
-            roughness={colors.floorRoughness ?? 0.56}
+            bumpMap={floorMap?.bumpMap ?? null}
+            bumpScale={0.6}
+            lightMap={lightMap}
+            roughness={floorMap?.roughnessMap && floorMap.bumpMap ? 1 : (colors.floorRoughness ?? 0.56)}
           />
         </mesh>
       )}
       {room.ceiling && (
         <mesh position={room.ceiling.position} castShadow>
-          <boxGeometry args={room.ceiling.size} />
-          <meshStandardMaterial color={colors.ceiling} roughness={0.95} />
+          {shellGeometry(room.ceiling)}
+          <meshStandardMaterial color={colors.ceiling} roughness={0.95} lightMap={lightMap} />
         </mesh>
       )}
       {(room.floorPatches ?? []).map((patch, index) => (
         <mesh key={patch.id} position={patch.position} receiveShadow>
-          <boxGeometry args={patch.size} />
-          <meshStandardMaterial map={patchFloorMaps[index] ?? null} roughness={0.56} />
+          {shellGeometry(patch)}
+          <meshStandardMaterial
+            map={patchFloorMaps[index]?.map ?? null}
+            roughnessMap={patchFloorMaps[index]?.roughnessMap ?? null}
+            bumpMap={patchFloorMaps[index]?.bumpMap ?? null}
+            bumpScale={0.6}
+            lightMap={lightMap}
+            roughness={patchFloorMaps[index]?.bumpMap ? 1 : 0.56}
+          />
         </mesh>
       ))}
       {(room.ceilingPatches ?? []).map((patch) => (
         <mesh key={patch.id} position={patch.position} castShadow>
-          <boxGeometry args={patch.size} />
-          <meshStandardMaterial color={colors.ceiling} roughness={0.95} />
+          {shellGeometry(patch)}
+          <meshStandardMaterial color={colors.ceiling} roughness={0.95} lightMap={lightMap} />
         </mesh>
       ))}
       {room.wallBoxes.map((box) => (
         <mesh key={box.id} position={box.position} castShadow receiveShadow>
-          <boxGeometry args={box.size} />
+          {shellGeometry(box)}
           <meshStandardMaterial
+            defines={colors.wallTexture === 'props/Wallpaper_Vintage' ? wallpaperDefines : undefined}
             map={wallMapFor(box)?.map ?? null}
             roughnessMap={wallMapFor(box)?.roughnessMap ?? null}
             roughness={colors.wallRoughness ?? 0.88}
+            lightMap={lightMap}
           />
         </mesh>
       ))}

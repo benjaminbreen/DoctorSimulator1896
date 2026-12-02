@@ -22,6 +22,7 @@ import { BOARDING_CLIMB_SECONDS } from '../world/carriageBoarding.js';
 import { playerAvatarUrl, playerDetailUrl, streamPlayerDetail } from './playerModel.js';
 import { prepareStage } from './prepareStage.js';
 import { airborneClipTime, JUMP_CONTACTS, locomotionBlend } from '../movement/playerLocomotion.js';
+import { createWalkStop } from './walkStop.js';
 import { createLadderGrip } from './ladderGrip.js';
 
 // The rigged player: a Tripo-authored figure with Mixamo idle and walk clips,
@@ -47,9 +48,9 @@ class OpeningAvatarLoader extends GLTFLoader {
 const AvatarLoader = streamPlayerDetail() ? OpeningAvatarLoader : GLTFLoader;
 
 
-// Keep foot speed matched to the tuned walk and run. The old 1.3x ceiling
-// made the character slide at even the ordinary walking speed.
-const CLIP_SPEED = 1.4;
+// Distance per full cycle, measured from the planted toe on the 1.68 m rig.
+const WALK_STRIDE = 1.87;
+const RUN_STRIDE = 2.17;
 const RUN_CLIP_SPEED = 3.2;
 const MAX_RUN_PLAYBACK = 2.0;
 // CarryWalk is a deliberately careful 2.9s cycle; speed it up enough to keep
@@ -119,6 +120,21 @@ function stagedMotion(source, name = source.name) {
       + (name === 'Ladder' ? 56 : 53);
     hips.values[i + 2] = 0.8;
   }
+  if (name === 'RunStopRight') {
+    // The captured stop steps out with the left foot. Reflect the bone-local
+    // rotations across the rig's sagittal plane for the other half-stride.
+    for (const track of clip.tracks) {
+      track.name = track.name.replace(/Left|Right/, side => side === 'Left' ? 'Right' : 'Left');
+      if (track.name.endsWith('.quaternion')) {
+        for (let i = 0; i < track.values.length; i += 4) {
+          track.values[i + 1] *= -1;
+          track.values[i + 2] *= -1;
+        }
+      } else if (track.name.endsWith('.position')) {
+        for (let i = 0; i < track.values.length; i += 3) track.values[i] *= -1;
+      }
+    }
+  }
   if (name === 'Ladder') {
     const rotation = clip.tracks.find((track) => /Hips\.quaternion$/.test(track.name));
     const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
@@ -181,9 +197,9 @@ export default function PlayerAvatar({ runtime, onReady, loadDetail, shotMode })
   const {
     scene, mixer, idle, walk, run, carryIdle, carryWalk, carryRun, throwReady,
     jump, standingJump, smoking, throwAction, pickUpAction,
-    climbCarriage, ladder, vault, runStop, startle, stumble,
+    climbCarriage, ladder, vault, runStop, runStopRight, startle, stumble,
     edgeSlip, fallShoulder, fallGeneric, fallenIdle, riseFromFall,
-    rightHand, leftHand, rightMiddle, leftMiddle, fit, ladderGrip,
+    rightHand, leftHand, rightMiddle, leftMiddle, fit, ladderGrip, walkStop,
   } = useMemo(() => {
     // Used as loaded, not cloned: Object3D.clone leaves a SkinnedMesh bound to
     // the original bones, so the copy renders in bind pose while the clip
@@ -236,6 +252,7 @@ export default function PlayerAvatar({ runtime, onReady, loadDetail, shotMode })
       ladder: stage('Ladder', 'ClimbCarriage'),
       vault: stage('Vault'),
       runStop: stage('RunStop'),
+      runStopRight: stage('RunStopRight', 'RunStop'),
       startle: stage('Startle'),
       stumble: stage('Stumble'),
       edgeSlip: clip('EdgeSlip'),
@@ -248,6 +265,7 @@ export default function PlayerAvatar({ runtime, onReady, loadDetail, shotMode })
       rightHand,
       leftHand,
       ladderGrip: createLadderGrip(leftHand, rightHand),
+      walkStop: createWalkStop(findMixamoBone(root, 'LeftFoot'), findMixamoBone(root, 'RightFoot')),
       rightMiddle: findMixamoBone(root, 'RightHandMiddle1'),
       leftMiddle: findMixamoBone(root, 'LeftHandMiddle1'),
       fit: capsuleHeight / height,
@@ -312,7 +330,7 @@ export default function PlayerAvatar({ runtime, onReady, loadDetail, shotMode })
     carryRun?.play().setEffectiveWeight(0);
     throwReady?.play().setEffectiveWeight(0);
     for (const action of [
-      jump, standingJump, throwAction, pickUpAction, climbCarriage, ladder, vault, runStop, startle, stumble,
+      jump, standingJump, throwAction, pickUpAction, climbCarriage, ladder, vault, runStop, runStopRight, startle, stumble,
       edgeSlip, fallShoulder, fallGeneric, riseFromFall,
     ]) {
       action?.setLoop(THREE.LoopOnce, 1);
@@ -322,7 +340,7 @@ export default function PlayerAvatar({ runtime, onReady, loadDetail, shotMode })
     return () => mixer.stopAllAction();
   }, [
     mixer, idle, walk, run, carryIdle, carryWalk, carryRun, throwReady,
-    jump, standingJump, throwAction, pickUpAction, climbCarriage, ladder, vault, runStop, startle, stumble,
+    jump, standingJump, throwAction, pickUpAction, climbCarriage, ladder, vault, runStop, runStopRight, startle, stumble,
     edgeSlip, fallShoulder, fallGeneric, fallenIdle, riseFromFall,
   ]);
 
@@ -348,11 +366,12 @@ export default function PlayerAvatar({ runtime, onReady, loadDetail, shotMode })
   const lastClimbSerial = useRef(0);
   const wasShotPose = useRef(false);
   const gaitPhase = useRef(0);
+  useEffect(() => () => { gameDebug.player.gaitPhase = null; }, []);
   const previousSpeed = useRef(0);
   const previousYaw = useRef(0);
   const landingTime = useRef(null);
   const movingLastFrame = useRef(false);
-  const activeStop = useRef(false);
+  const activeStop = useRef(null);
   const traversalAction = useRef(null);
   const lastAction = useRef(null);
   useFrame((_, delta) => {
@@ -369,13 +388,15 @@ export default function PlayerAvatar({ runtime, onReady, loadDetail, shotMode })
     // locomotion state machine interpret those teleports as jumps or falls.
     const shotPose = gameDebug.shotPose === 'still';
     if (shotPose) {
+      walkStop.restore();
+      walkStop.cancel();
       group.rotation.x = 0;
       group.rotation.z = 0;
       if (!wasShotPose.current) {
         for (const action of [
           walk, run, carryIdle, carryWalk, carryRun, throwReady,
           jump, standingJump, smoking, throwAction, pickUpAction,
-          climbCarriage, ladder, vault, runStop, startle, stumble, edgeSlip, fallShoulder, fallGeneric, fallenIdle,
+          climbCarriage, ladder, vault, runStop, runStopRight, startle, stumble, edgeSlip, fallShoulder, fallGeneric, fallenIdle,
           riseFromFall,
         ]) action?.stop();
         activeJump.current = null;
@@ -383,7 +404,7 @@ export default function PlayerAvatar({ runtime, onReady, loadDetail, shotMode })
         activeThrow.current = false;
         activePickup.current = false;
         activeClimb.current = false;
-        activeStop.current = false;
+        activeStop.current = null;
         traversalAction.current = null;
         idle?.reset().setEffectiveWeight(1).play();
         if (idle) {
@@ -506,12 +527,20 @@ export default function PlayerAvatar({ runtime, onReady, loadDetail, shotMode })
     const carrying = throwPlay.phase === 'held';
     if (runStop && grounded && !actionBusy && !carrying && !preparingThrow
       && movingLastFrame.current && !requestedMove && previousSpeed.current > runtime.values.walkSpeed + 0.65) {
-      activeStop.current = true;
-      runStop.reset().setEffectiveWeight(1).setEffectiveTimeScale(1.9).fadeIn(0.08).play();
+      const phase = (gaitPhase.current + 0.125) % 1;
+      const stop = phase >= 0.5 && runStopRight ? runStopRight : runStop;
+      activeStop.current = stop;
+      stop.reset().setEffectiveWeight(1).setEffectiveTimeScale(1.25).fadeIn(0.11).play();
+      stop.time = THREE.MathUtils.clamp(phase % 0.5 - 0.125, 0, 0.16) * stop.getClip().duration;
     }
-    if (activeStop.current && (!grounded || actionBusy || requestedMove || runStop.time > 0.66)) {
-      runStop.fadeOut(0.12);
-      activeStop.current = false;
+    if (activeStop.current && (!grounded || actionBusy || requestedMove || activeStop.current.time > 0.49)) {
+      activeStop.current.fadeOut(0.16);
+      activeStop.current = null;
+    }
+    if (!grounded || actionBusy || carrying || preparingThrow || activeStop.current || getInteraction().using) {
+      walkStop.cancel();
+    } else if (movingLastFrame.current && !requestedMove && previousSpeed.current > MOVING) {
+      walkStop.start(gaitPhase.current, gameDebug.player.position);
     }
     movingLastFrame.current = requestedMove;
 
@@ -597,11 +626,12 @@ export default function PlayerAvatar({ runtime, onReady, loadDetail, shotMode })
       // One distance-driven phase keeps the same supporting foot through
       // walk/run blends. Independent clocks crossed opposite leg poses.
       const stride = THREE.MathUtils.lerp(
-        CLIP_SPEED * walk.getClip().duration,
-        RUN_CLIP_SPEED * run.getClip().duration,
+        WALK_STRIDE, RUN_STRIDE,
         blend.run,
-      );
-      if (grounded && !busy) gaitPhase.current = (gaitPhase.current + speed * Math.min(delta, 0.05) / stride) % 1;
+      ) * capsuleHeight / 1.68;
+      if (grounded && !busy) gaitPhase.current = (gaitPhase.current + speed * Math.min(delta, 1 / 30) / stride) % 1;
+      // The soundscape lands footsteps on this phase (audio/ambience.js).
+      gameDebug.player.gaitPhase = gaitPhase.current;
       walk.setEffectiveTimeScale(0);
       run.setEffectiveTimeScale(0);
       walk.time = gaitPhase.current * walk.getClip().duration;
@@ -639,8 +669,10 @@ export default function PlayerAvatar({ runtime, onReady, loadDetail, shotMode })
     // Match the physics controller's hitch protection. Advancing a one-shot
     // by an entire stalled frame can skip its contact pose and make the body
     // appear to snap between upright, prone, pickup, or climbing states.
+    walkStop.restore();
     mixer.update(Math.min(delta, 0.1));
     group.updateMatrixWorld(true);
+    walkStop.update(dt, requestedMove, gameDebug.player.position);
     ladderGrip(traversal);
 
     if (activeThrow.current && throwAction && !throwAction.isRunning()) {

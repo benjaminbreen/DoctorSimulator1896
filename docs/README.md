@@ -14,6 +14,8 @@ Implementation references:
   body rig, wardrobe variants, rebuild and visual review commands.
 - [gameplay-testing.md](gameplay-testing.md) — persistent browser play,
   screenshots, recorded UI replays, and video.
+- [soundscape.md](soundscape.md) — the ambient sound, how to record and
+  listen to it, and its historical assumptions.
 - [consultation-testing.md](consultation-testing.md) — current consultation
   tests and known gaps.
 - [case-cards.md](case-cards.md) — corpus-based procedural patients: plan,

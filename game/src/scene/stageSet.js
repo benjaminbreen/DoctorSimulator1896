@@ -1,6 +1,7 @@
 // Expanded neurasthenia: as the nerves give way the world stops looking real.
-// The sky goes out, distant buildings become flat painted scenery, the street
-// falls dark, and a follow spot picks out the physician. One full-screen pass
+// The sky goes out to black, distant buildings and some nearer ones drop away
+// to a pale bare backdrop, the street's lights go low, and a follow spot
+// picks out the physician. One full-screen pass
 // that rebuilds world positions from depth, so no scene object changes.
 import { Matrix4, Uniform, Vector3 } from 'three';
 import { Effect, EffectAttribute } from 'postprocessing';
@@ -41,32 +42,90 @@ uniform float stageFloor;
 uniform float stageCeiling;
 uniform float stageDrain;
 uniform float stageSpot;
+uniform float stageTime;
 
-const float TAN_HALF = 0.062;
-const float RIG_HEIGHT = 46.0;
-const float RIG_CELL = 14.0;
+const float TAN_HALF = 0.07;
+
+// The backdrop is the brightest thing left: a pale, even glow with nothing
+// behind it. The set in front keeps its own colours, turned low.
+const vec3 BACKDROP_HIGH = vec3(0.7, 0.76, 0.86);
+const vec3 BACKDROP_LOW = vec3(0.34, 0.38, 0.5);
+const vec3 BACKLIGHT = vec3(0.5, 0.6, 0.85);
+const vec3 GOLD = vec3(1.0, 0.82, 0.52);
 
 float stageHash(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
 
-// 0 outside the beam, 1 on its axis side of the edge. Per channel, so the
-// edge carries the colour fringe of a real follow spot's lens.
+// 0 outside the beam, 1 inside. Per channel, so the edge carries the colour
+// fringe of a real follow spot's lens.
 vec3 stageBeam(vec3 point) {
   vec3 axis = normalize(stageTarget - stageLamp);
   vec3 offset = point - stageLamp;
   float along = dot(offset, axis);
   float radial = length(offset - axis * along);
   float edge = radial / max(along * TAN_HALF, 1e-3);
-  vec3 inside = 1.0 - smoothstep(vec3(0.88, 0.9, 0.93), vec3(0.985, 1.0, 1.03), vec3(edge));
+  vec3 inside = 1.0 - smoothstep(vec3(0.8, 0.84, 0.89), vec3(0.99, 1.0, 1.04), vec3(edge));
   // Indoors the lamp hangs above the ceiling, which must not catch the beam.
   return inside * step(0.0, along) * step(point.y, stageCeiling);
 }
 
-void mainImage(const in vec4 inputColor, const in vec2 uv, const in float depth, out vec4 outputColor) {
+// One row of the backdrop's roofline, as the tangent of its height above the
+// horizon: wide blocks, narrower ones on top, and a few chimneys.
+float stageRoofline(float turn, float seed) {
+  float wide = stageHash(vec2(floor(turn * 13.0), seed));
+  float narrow = stageHash(vec2(floor(turn * 47.0), seed + 3.0));
+  float chimney = step(0.9, stageHash(vec2(floor(turn * 190.0), seed + 5.0)));
+  return 0.04 + 0.06 * wide + 0.022 * step(0.6, narrow) * narrow + 0.007 * chimney;
+}
+
+// What stands behind the scenery: two flat rows of pale rooftops, the nearer
+// one lower and greyer, and above them no sky. Nothing at all.
+vec3 stageBackdrop(vec3 dir) {
+  float turn = atan(dir.z, dir.x);
+  float height = dir.y / max(length(dir.xz), 1e-4);
+  float back = stageRoofline(turn, 1.0) * 1.2;
+  float front = stageRoofline(turn + 0.7, 9.0) * 0.8;
+  vec3 paint = vec3(0.0);
+  if (height < back) paint = mix(BACKDROP_HIGH * 0.92, BACKDROP_HIGH, smoothstep(0.0, back, height));
+  if (height < front) {
+    paint = mix(BACKDROP_LOW * 0.8, BACKDROP_LOW, smoothstep(0.0, front, height));
+    // A few small lamps left burning far off.
+    vec2 pane = vec2(turn * 140.0, height * 160.0);
+    vec2 inPane = abs(fract(pane) - 0.5);
+    float lamp = step(0.97, stageHash(floor(pane))) * step(inPane.x, 0.14) * step(inPane.y, 0.2);
+    paint = mix(paint, vec3(1.0, 0.72, 0.4), lamp * 0.85);
+  }
+  return paint;
+}
+
+// A drifting layer of dust that catches the light.
+float stageMotes(vec2 uv, float scale, float speed) {
+  vec2 p = uv * scale + vec2(stageTime * speed * 0.6, -stageTime * speed);
+  vec2 cell = floor(p);
+  vec2 spot = vec2(stageHash(cell), stageHash(cell + 7.3)) * 0.7 + 0.15;
+  float twinkle = 0.5 + 0.5 * sin(stageTime * (1.5 + 3.0 * stageHash(cell + 3.1)) + 40.0 * stageHash(cell + 1.7));
+  float show = step(0.72, stageHash(cell + 11.9));
+  return show * twinkle * (1.0 - smoothstep(0.0, 0.06, length(fract(p) - spot)));
+}
+
+vec3 stageWorld(vec2 uv, float depth) {
   vec4 viewPoint = stageInvProjection * vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
-  viewPoint /= viewPoint.w;
-  vec3 world = (stageInvView * viewPoint).xyz;
+  return (stageInvView * (viewPoint / viewPoint.w)).xyz;
+}
+
+// The step to a neighbouring pixel's surface point, taken on whichever side
+// lies at the more similar depth, so an object's outline does not bend it.
+vec3 stageStep(vec2 uv, float depth, vec3 world, vec2 offset) {
+  float ahead = readDepth(uv + offset);
+  float behind = readDepth(uv - offset);
+  return abs(ahead - depth) < abs(behind - depth)
+    ? stageWorld(uv + offset, ahead) - world
+    : world - stageWorld(uv - offset, behind);
+}
+
+void mainImage(const in vec4 inputColor, const in vec2 uv, const in float depth, out vec4 outputColor) {
+  vec3 world = stageWorld(uv, depth);
   vec3 ray = world - stageCamera;
   float range = length(ray);
   vec3 dir = ray / range;
@@ -74,59 +133,58 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, const in float depth,
 
   vec3 base = inputColor.rgb;
   float luma = dot(base, vec3(0.2126, 0.7152, 0.0722));
+  float value = sqrt(luma);
 
-  // The unlit set: nearly black, cold, with only lamps and windows surviving.
-  // Square-root response, so a night street does not vanish altogether.
-  vec3 unlit = mix(vec3(luma), base, 0.3) / max(luma, 1e-4) * sqrt(luma) * vec3(0.075, 0.08, 0.125);
-  unlit += base * smoothstep(0.9, 1.0, luma) * 0.75;
+  // The set with its lights off: its own colours, low and a little cool,
+  // on a square-root response so that a night street does not vanish.
+  vec3 night = mix(vec3(luma), base, 0.75) / max(luma, 1e-4) * value * vec3(0.085, 0.085, 0.115);
 
-  // Scenery flats. Anything distant that stands above the floor is repainted
-  // as one flat tone per depth layer, paler the further back it hangs.
-  float standing = smoothstep(1.0, 3.5, world.y - stageFloor);
-  float flats = sky ? 0.0 : smoothstep(52.0, 60.0, range) * standing;
-  float layer = floor(smoothstep(70.0, 300.0, range) * 3.0 + 0.5) / 3.0;
-  vec3 paint = mix(vec3(0.3, 0.34, 0.43), vec3(0.66, 0.71, 0.79), layer);
-  // Two values only, like scene paint: a window is a darker patch.
-  paint *= 0.9 + 0.1 * step(0.3, luma);
-  // Canvas panels, each a slightly different batch of paint, with a seam.
-  float panel = (world.x + world.z) / 9.0;
-  paint *= 0.97 + 0.05 * stageHash(vec2(floor(panel), layer));
-  paint *= 1.0 - 0.12 * (1.0 - smoothstep(0.0, 0.035, abs(fract(panel) - 0.5) - 0.465 + 0.035));
+  // What light there is comes off the backdrop: a pale edge on whatever
+  // faces up or sideways. The surface direction comes from the depth
+  // picture, taken on the steadier side of each pixel.
+  vec3 dx = stageStep(uv, depth, world, vec2(texelSize.x, 0.0));
+  vec3 dy = stageStep(uv, depth, world, vec2(0.0, texelSize.y));
+  vec3 normal = normalize(cross(dx, dy));
+  normal *= -sign(dot(normal, dir));
+  float steady = (1.0 - smoothstep(0.01, 0.04, (length(dx) + length(dy)) / max(range, 1.0)))
+    * smoothstep(0.12, 0.35, abs(dot(normal, dir)));
+  float rim = pow(1.0 - abs(dot(normal, dir)), 2.0) + 0.25 * max(normal.y, 0.0);
+  night += BACKLIGHT * rim * steady * (0.3 + 0.7 * value) * 0.1;
+  // Lamps and lit windows keep burning, warmer than before.
+  night += base * vec3(1.2, 0.95, 0.68) * smoothstep(0.82, 1.0, luma) * 0.9;
 
-  vec3 set = mix(unlit, paint, flats);
+  // Scenery gives out. Everything distant becomes part of the backdrop, and
+  // nearer buildings go lot by lot as the nerves worsen, leaving a hole
+  // through which the backdrop shows. The lots around the physician stay,
+  // and so does any room he is in.
+  float lift = world.y - stageFloor;
+  vec2 lot = floor((world.xz + 9.0) / 30.0);
+  float lotAway = distance((lot + 0.5) * 30.0 - 9.0, stageTarget.xz);
+  float gone = step(stageHash(lot), stageDrain * 0.6) * step(34.0, lotAway) * step(1e4, stageCeiling);
+  float standing = smoothstep(1.0, 1.6, lift);
+  float flats = sky ? 0.0 : smoothstep(55.0, 57.0, range) * standing * (1.0 - gone);
+  vec3 paint = mix(BACKDROP_LOW, BACKDROP_HIGH, 0.35 + 0.65 * smoothstep(60.0, 220.0, range)) * (0.92 + 0.16 * value);
 
-  // Above the flats there is no sky, only the dark of the rigging loft:
-  // a grid of pipe and a few lamps left burning.
+  vec3 set = mix(night, paint, flats);
+  if (gone * standing > 0.5) sky = true;
+
   if (sky) {
-    set = vec3(0.0);
-    float rise = stageFloor + RIG_HEIGHT - stageCamera.y;
-    if (dir.y > 0.03) {
-      float reach = rise / dir.y;
-      vec2 grid = (stageCamera.xz + dir.xz * reach) / RIG_CELL;
-      vec2 cell = floor(grid + 0.5);
-      vec2 near = abs(grid - cell);
-      float fade = exp(-reach / 170.0);
-      // Past the point where a pipe is thinner than a pixel it is dimmed by
-      // its coverage, or the far grid fills in as a grey net.
-      vec2 pixel = fwidth(grid);
-      vec2 width = pixel * 1.5 + 0.008;
-      vec2 line = (1.0 - smoothstep(vec2(0.0), width, near)) * min(vec2(1.0), 0.008 / pixel);
-      set += vec3(0.026, 0.027, 0.032) * max(line.x, line.y) * fade;
-      float lit = step(0.86, stageHash(cell));
-      float lens = 1.0 - smoothstep(0.02, 0.07, length(grid - cell));
-      float halo = exp(-length(grid - cell) * 9.0);
-      set += vec3(1.0, 0.86, 0.6) * lit * fade * (lens * 0.9 + halo * 0.12);
-    }
+    set = stageBackdrop(dir);
     // The follow spot itself, looking back.
-    vec3 toLamp = normalize(stageLamp - stageCamera);
-    float facing = max(dot(dir, toLamp), 0.0);
-    set += vec3(1.0, 0.95, 0.85) * stageSpot * (pow(facing, 9000.0) * 3.0 + pow(facing, 220.0) * 0.22);
+    float facing = max(dot(dir, normalize(stageLamp - stageCamera)), 0.0);
+    set += GOLD * stageSpot * (pow(facing, 9000.0) * 3.0 + pow(facing, 160.0) * 0.3);
   }
 
-  // The pool of light: the picture as it was, a little bleached.
+  // The pool of light: the picture as it was, gilded, with a soft spill of
+  // gold on the floor around it.
   vec3 beam = sky ? vec3(0.0) : stageBeam(world);
-  vec3 lit = mix(vec3(luma), base, 0.6) * vec3(1.3, 1.2, 1.04) + vec3(0.02);
-  set = mix(set, max(set, lit), beam * stageSpot);
+  vec3 lit = base * vec3(1.9, 1.5, 1.0) + GOLD * (0.05 + 0.16 * value);
+  set = mix(set, lit, beam * stageSpot);
+  if (!sky) {
+    // Low to the floor only, or indoors it draws a line around the walls.
+    float spill = exp(-distance(world.xz, stageTarget.xz) / 3.2) * exp(-abs(lift) / 1.2);
+    set += GOLD * (0.35 + 0.65 * value) * spill * 0.2 * stageSpot * (1.0 - beam.g);
+  }
 
   // Dust in the beam, so the shaft itself can be seen from outside it.
   float reachEnd = min(range, 70.0);
@@ -138,7 +196,12 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, const in float depth,
     // Thin close to the eye, or first person is a walk through fog.
     shaft += stageBeam(at).g * smoothstep(1.0, 7.0, length(at - stageCamera));
   }
-  set += vec3(1.0, 0.94, 0.82) * shaft * (reachEnd / 16.0) * 0.0045 * stageSpot;
+  shaft *= reachEnd / 16.0;
+  set += GOLD * shaft * 0.007 * stageSpot;
+
+  // Motes: everywhere a little, and thick where the shaft crosses the view.
+  float motes = stageMotes(uv, 26.0, 0.11) + stageMotes(uv + 0.37, 44.0, 0.07) * 0.7;
+  set += mix(vec3(0.6, 0.7, 1.0), GOLD, min(shaft * 0.5, 1.0)) * motes * (0.1 + min(shaft, 3.0) * 0.22 * stageSpot);
 
   outputColor = vec4(mix(base, set, stageDrain), inputColor.a);
 }
@@ -161,6 +224,7 @@ export class StageSetEffect extends Effect {
         ['stageCeiling', new Uniform(1e5)],
         ['stageDrain', new Uniform(0)],
         ['stageSpot', new Uniform(0)],
+        ['stageTime', new Uniform(0)],
       ]),
     });
     this.level = 0;
@@ -216,5 +280,7 @@ export class StageSetEffect extends Effect {
     uniforms.get('stageCamera').value.setFromMatrixPosition(camera.matrixWorld);
     uniforms.get('stageDrain').value = smooth(this.level);
     uniforms.get('stageSpot').value = this.spot;
+    // Wrapped so the shader's sines keep their precision in a long session.
+    uniforms.get('stageTime').value = this.clock % 628.3;
   }
 }

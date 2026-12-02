@@ -244,15 +244,15 @@ export function pickModel(slot, wealth, roll) {
 const SURFACE_SETS = {
   humble: {
     walls: ['victorian/Plaster01_Damaged', 'victorian/Plaster01', 'victorian/Plaster02'],
-    floors: ['victorian/WoodenFloor_02', 'victorian/WoodenFloor_01'],
+    floors: ['procedural/boards'],
   },
   middling: {
     walls: ['victorian/Plaster02', 'props/Wallpaper_Vintage', 'victorian/Plaster01'],
-    floors: ['victorian/WoodenFloor_01', 'victorian/WoodenFloor_02'],
+    floors: ['procedural/boards'],
   },
   grand: {
     walls: ['victorian/Plaster03', 'props/Wallpaper_Vintage', 'victorian/Wooden_WallPanel'],
-    floors: ['victorian/WoodenFloor_01', 'victorian/WoodenFloor_02'],
+    floors: ['procedural/boards'],
   },
 };
 

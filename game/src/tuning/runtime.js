@@ -87,6 +87,18 @@ const MIGRATIONS = {
   13: (values) => {
     if (values.treeStyle === 'rounded') values.treeStyle = 'clustered';
   },
+  // Carry the new outdoor framing into profiles still using the old preset.
+  14: (values) => {
+    if (!isOutdoorZone(values.zone)) return;
+    const previous = {
+      heroSide: 0.25, heroUp: 2.05, heroBack: 4.2, heroZoom: 0.65, heroDefaultPitch: 0,
+      heroFollowRate: 2.5, heroRecenterDelay: 0.9, heroLookAhead: 0.65,
+      heroPositionDamping: 9, heroYDamping: 5, heroOcclusionReturn: 4,
+    };
+    for (const [key, oldValue] of Object.entries(previous)) {
+      if (values[key] === oldValue) values[key] = outdoorPreset.values[key];
+    }
+  },
 };
 
 export function migrateStoredTuning(stored, schema) {
@@ -115,8 +127,10 @@ function coerce(definition, value) {
 export function createTuningRuntime(schema) {
   const definitions = schemaParameters(schema);
   const byId = new Map(definitions.map((definition) => [definition.id, definition]));
-  const values = {};
-  for (const definition of definitions) values[definition.id] = definition.default;
+  const defaults = Object.fromEntries(definitions.map(({ id, default: value }) => [id, value]));
+  const paintDefaults = Object.fromEntries(Object.entries(defaults).filter(([id]) => isPaintParameter(id)));
+  Object.assign(defaults, PAINT_STYLES[defaults.paintStyle]?.values);
+  const values = { ...defaults };
 
   const changeListeners = new Set();
   const rebuildListeners = new Set();
@@ -172,7 +186,10 @@ export function createTuningRuntime(schema) {
   function applyPreset(preset) {
     if (!preset || typeof preset.values !== 'object') return;
     let rebuildNeeded = false;
-    for (const [id, value] of Object.entries(preset.values)) {
+    // Older exports can name a style without storing all its sliders.
+    const style = PAINT_STYLES[preset.values.paintStyle];
+    const incoming = style ? { ...paintDefaults, ...style.values, ...preset.values } : preset.values;
+    for (const [id, value] of Object.entries(incoming)) {
       const definition = byId.get(id);
       if (!definition) continue;
       values[id] = coerce(definition, value);
@@ -189,7 +206,7 @@ export function createTuningRuntime(schema) {
     const categoryPreset = isOutdoorZone(zone) ? outdoorPreset : indoorPreset;
     applyPreset({
       values: {
-        ...Object.fromEntries(definitions.map((definition) => [definition.id, definition.default])),
+        ...defaults,
         ...categoryPreset.values,
         // Zone and clock belong to the running game, not the tuning preset.
         zone,

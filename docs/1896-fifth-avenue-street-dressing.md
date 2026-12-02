@@ -45,3 +45,11 @@ The layer is capped at three cloth flags, 20 authored sign records, 26 rendered
 sign faces, four draw batches, and 3,000 triangles. It creates no colliders and
 casts no shadows. Flags move only in a shared vertex shader; no cloth vertices
 or instance transforms are updated on the CPU each frame.
+
+## Illustrated hotel entrance
+
+Illustrated mode gives the New Netherland's modeled entrance a painted fanlight,
+glazed double doors, brass pulls and gilt hotel lettering. The details and
+green paint are an artistic reconstruction. The hotel identification follows
+the street signs above. The arched windows show painted linen shades, drapery
+and a parlour lamp. These interior details are conjectural.

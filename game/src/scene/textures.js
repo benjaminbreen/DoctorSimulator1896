@@ -131,6 +131,114 @@ function dataTexture(canvas) {
   return texture;
 }
 
+// Strip flooring, the usual floor of an 1890s room: narrow boards laid in
+// rows with end joints staggered at random. One tile is BOARD_TILE metres
+// square and wraps on both axes. Returns colour, roughness and bump maps;
+// the bump is what makes the joints catch a low window light.
+export const BOARD_TILE = 2;
+export function boardFloorSurface(base, options = {}) {
+  const { boardWidth = 0.083, seed = 3, roughness = 0.62 } = options;
+  const key = `boards:${base}:${boardWidth}:${seed}:${roughness}`;
+  if (cache.has(key)) return cache.get(key);
+  const size = 1024;
+  const ppm = size / BOARD_TILE;
+  const rows = Math.round(BOARD_TILE / boardWidth);
+  const rowH = size / rows;
+  const rng = mulberry32(seed * 7919);
+  const canvases = [0, 1, 2].map(() => makeCanvas(size));
+  const [color, rough, bump] = canvases.map((canvas) => canvas.getContext('2d'));
+  const baseColor = new THREE.Color(base);
+  const hsl = {};
+  baseColor.getHSL(hsl);
+  bump.fillStyle = '#fff';
+  bump.fillRect(0, 0, size, size);
+
+  // A board drawn at x may run past the right edge, so each is drawn twice,
+  // once shifted left by the tile, and the tile wraps cleanly.
+  const board = (x, y, length) => {
+    // Oak varies a lot board to board: lightness more than hue.
+    const tone = new THREE.Color().setHSL(
+      hsl.h + (rng() - 0.5) * 0.025,
+      hsl.s * (0.8 + rng() * 0.35),
+      hsl.l * (0.86 + rng() * 0.28),
+    );
+    const grain = rng();
+    const sheen = Math.round((roughness + (rng() - 0.5) * 0.16) * 255);
+    for (const shift of [0, -size]) {
+      const bx = x + shift;
+      color.fillStyle = `#${tone.getHexString()}`;
+      color.fillRect(bx, y, length, rowH);
+      // Grain: long faint streaks along the board, some lighter, most darker,
+      // bending a little where the saw met the growth rings.
+      for (let line = 0; line < 14; line += 1) {
+        const ly = y + 1 + rng() * (rowH - 2);
+        const dark = rng() < 0.7;
+        color.strokeStyle = dark ? `rgba(40,24,12,${0.05 + rng() * 0.1})` : `rgba(255,236,200,${0.03 + rng() * 0.05})`;
+        color.lineWidth = 0.6 + rng() * 1.4;
+        color.beginPath();
+        const wave = (1 + rng() * 3) * (grain > 0.6 ? 2 : 1);
+        const period = 60 + rng() * 200;
+        const phase = rng() * 6;
+        for (let gx = 0; gx <= length; gx += 8) {
+          const gy = ly + Math.sin(gx / period + phase) * wave;
+          if (gx === 0) color.moveTo(bx + gx, gy);
+          else color.lineTo(bx + gx, gy);
+        }
+        color.stroke();
+      }
+      // Quartersawn oak shows short pale ray flecks across the grain.
+      if (grain > 0.55) {
+        for (let fleck = 0; fleck < length / 14; fleck += 1) {
+          color.fillStyle = `rgba(250,228,190,${0.05 + rng() * 0.07})`;
+          color.fillRect(bx + rng() * length, y + rng() * rowH, 3 + rng() * 9, 1 + rng() * 1.5);
+        }
+      }
+      rough.fillStyle = `rgb(${sheen},${sheen},${sheen})`;
+      rough.fillRect(bx, y, length, rowH);
+      // Joints: a dark line in colour, a groove in the bump, dull in roughness.
+      color.fillStyle = 'rgba(20,12,6,0.55)';
+      color.fillRect(bx, y, length, 1.5);
+      color.fillRect(bx, y, 1.5, rowH);
+      bump.fillStyle = '#000';
+      bump.fillRect(bx, y, length, 1.2);
+      bump.fillRect(bx, y, 1.2, rowH);
+      rough.fillStyle = 'rgb(235,235,235)';
+      rough.fillRect(bx, y, length, 1.5);
+      rough.fillRect(bx, y, 1.5, rowH);
+    }
+  };
+  for (let row = 0; row < rows; row += 1) {
+    let x = rng() * size;
+    const end = x + size;
+    while (x < end - 1) {
+      // Boards 0.6–2.4 m long; the last one in a row closes the loop.
+      const length = Math.min(end - x, (0.6 + rng() * 1.8) * ppm);
+      board(x % size, row * rowH, length);
+      x += length;
+    }
+  }
+  // Wear: a faint broad lightening where feet go, and wax dirt in patches.
+  for (let i = 0; i < 18; i += 1) {
+    const cx = rng() * size;
+    const cy = rng() * size;
+    const radius = (0.2 + rng() * 0.6) * ppm;
+    for (const [dx, dy] of [[0, 0], [-size, 0], [0, -size], [-size, -size], [size, 0], [0, size]]) {
+      const gradient = color.createRadialGradient(cx + dx, cy + dy, 0, cx + dx, cy + dy, radius);
+      gradient.addColorStop(0, rng() < 0.5 ? 'rgba(30,18,8,0.07)' : 'rgba(255,240,210,0.05)');
+      gradient.addColorStop(1, 'rgba(0,0,0,0)');
+      color.fillStyle = gradient;
+      color.fillRect(cx + dx - radius, cy + dy - radius, radius * 2, radius * 2);
+    }
+  }
+  const map = finish(canvases[0]);
+  map.anisotropy = 8;
+  const roughnessMap = dataTexture(canvases[1]);
+  const bumpMap = dataTexture(canvases[2]);
+  const set = { map, roughnessMap, bumpMap, shared: true };
+  cache.set(key, set);
+  return set;
+}
+
 // One wandering vein: a momentum walk across the slab, drawn segment by
 // segment onto both the colour and roughness canvases.
 function drawVein(rng, contexts, ppm, w, h, major) {
@@ -867,6 +975,43 @@ export function printTexture(kind, seed = 0) {
         context.fillRect(x, y, colW * (0.82 + rand(y + c) * 0.18), 2);
         y += 5;
       }
+    }
+    const texture = finish(canvas);
+    texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping;
+    cache.set(key, texture);
+    return texture;
+  }
+
+  // Snellen's test types (1862): rows of capitals shrinking down the card,
+  // the chart every oculist and most general practitioners hung by 1896.
+  // Drawn tall, so the frame should be about twice as high as it is wide.
+  if (kind === 'test-types') {
+    canvas.width = 256;
+    canvas.height = 512;
+    context.fillStyle = '#ebe4d0';
+    context.fillRect(0, 0, 256, 512);
+    context.fillStyle = '#16130f';
+    context.textAlign = 'center';
+    context.textBaseline = 'alphabetic';
+    const rows = ['E', 'FP', 'TOZ', 'LPED', 'PECFD', 'EDFCZP', 'FELOPZD', 'DEFPOTEC'];
+    let y = 30;
+    rows.forEach((row, index) => {
+      const size = Math.round(118 * 0.68 ** index);
+      y += size + 16 - index;
+      context.font = `700 ${size}px Georgia, 'Times New Roman', serif`;
+      const spaced = row.split('').join(String.fromCharCode(8202));
+      context.fillText(spaced, 128, y);
+      // The distance each row is read at, in small type at the margin.
+      context.font = '10px Georgia, serif';
+      context.textAlign = 'right';
+      context.fillText(`${[60, 36, 24, 18, 12, 9, 6, 5][index]}`, 246, y);
+      context.textAlign = 'center';
+    });
+    for (let i = 0; i < 30; i += 1) {
+      context.fillStyle = `rgba(150,120,70,${0.02 + rand(i) * 0.04})`;
+      context.beginPath();
+      context.arc(rand(i * 3) * 256, rand(i * 5) * 512, 2 + rand(i * 7) * 9, 0, Math.PI * 2);
+      context.fill();
     }
     const texture = finish(canvas);
     texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping;

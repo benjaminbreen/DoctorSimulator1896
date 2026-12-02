@@ -1,6 +1,6 @@
 // Shared browser sound service. Instruments request named sound effects; they
-// do not create AudioContexts or own volume state. Music and ambient buses can
-// be added later without changing those callers.
+// do not create AudioContexts or own volume state. The ambient soundscape
+// (audio/soundscape.js) draws on its own bus through getAmbienceOutput().
 
 const STORAGE_KEY = 'ghosts-game.sound.v1';
 const storage = typeof localStorage === 'undefined' ? null : localStorage;
@@ -10,6 +10,7 @@ const state = {
   muted: false,
   masterVolume: 0.8,
   sfxVolume: 0.85,
+  ambienceVolume: 0.8,
 };
 
 try {
@@ -18,6 +19,7 @@ try {
     state.muted = Boolean(stored.muted);
     if (Number.isFinite(stored.masterVolume)) state.masterVolume = Math.min(1, Math.max(0, stored.masterVolume));
     if (Number.isFinite(stored.sfxVolume)) state.sfxVolume = Math.min(1, Math.max(0, stored.sfxVolume));
+    if (Number.isFinite(stored.ambienceVolume)) state.ambienceVolume = Math.min(1, Math.max(0, stored.ambienceVolume));
   }
 } catch {
   storage?.removeItem(STORAGE_KEY);
@@ -30,6 +32,7 @@ function persist() {
 let context = null;
 let masterGain = null;
 let sfxGain = null;
+let ambienceGain = null;
 let attached = false;
 
 const clamp01 = (value) => Math.min(1, Math.max(0, Number(value) || 0));
@@ -43,6 +46,7 @@ function applyLevels() {
   const now = context.currentTime;
   masterGain.gain.setTargetAtTime(state.muted ? 0 : state.masterVolume, now, 0.015);
   sfxGain.gain.setTargetAtTime(state.sfxVolume, now, 0.015);
+  ambienceGain.gain.setTargetAtTime(state.ambienceVolume, now, 0.015);
 }
 
 function ensureContext() {
@@ -52,7 +56,9 @@ function ensureContext() {
   context = new AudioContext();
   masterGain = context.createGain();
   sfxGain = context.createGain();
+  ambienceGain = context.createGain();
   sfxGain.connect(masterGain);
+  ambienceGain.connect(masterGain);
   masterGain.connect(context.destination);
   applyLevels();
   return context;
@@ -164,6 +170,21 @@ const EFFECTS = {
     tone({ frequency: 120, duration: 2.6, gain: 0.03 * level, type: 'sawtooth', when: 0.08 });
     tone({ frequency: 240, duration: 2.2, gain: 0.012 * level, when: 0.08 });
   },
+  // A wheelman's thumb bell, struck twice in a hurry.
+  'bicycle-bell': (level) => {
+    for (const when of [0, 0.17, 0.52, 0.68]) {
+      tone({ frequency: 2093, duration: 0.42, gain: 0.07 * level, when });
+      tone({ frequency: 3136, duration: 0.3, gain: 0.035 * level, when });
+      tone({ frequency: 5274, duration: 0.12, gain: 0.015 * level, when });
+    }
+  },
+  // Paper parcels hitting a gravel walk.
+  'parcels-fall': (level) => {
+    for (const when of [0, 0.11, 0.27, 0.4]) {
+      noise({ duration: 0.09, gain: 0.2 * level, highpass: 90, lowpass: 520, when });
+    }
+    noise({ duration: 0.22, gain: 0.05 * level, highpass: 1800, when: 0.05, attack: 0.02 });
+  },
   // A card being set down: paper brush, then a low respectful chime.
   'event-card': () => {
     noise({ duration: 0.07, gain: 0.05, highpass: 700 });
@@ -179,6 +200,13 @@ export function playSfx(name, level = 1) {
   void unlockSound();
   effect(volume);
   return true;
+}
+
+// The context and the bus the soundscape plays into, or null before the
+// context exists. The soundscape owns everything downstream of this.
+export function getAmbienceOutput() {
+  const audio = ensureContext();
+  return audio ? { context: audio, output: ambienceGain } : null;
 }
 
 export function getSoundState() {
@@ -207,6 +235,13 @@ export function setMasterVolume(value) {
 
 export function setSfxVolume(value) {
   state.sfxVolume = clamp01(value);
+  applyLevels();
+  persist();
+  notify();
+}
+
+export function setAmbienceVolume(value) {
+  state.ambienceVolume = clamp01(value);
   applyLevels();
   persist();
   notify();

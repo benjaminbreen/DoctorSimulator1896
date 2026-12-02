@@ -87,11 +87,11 @@
   "exposureBase": 1.0,
   "materials": {
     "wall": "#8a7a5f",
-    "floor": "#6b4f33",
+    "floor": "#7a5636",
     "ceiling": "#eef0ec",
     "trim": "#3a2c1e",
     "wallTexture": "props/Wallpaper_Vintage",
     "wallTile": 1.65,
-    "floorTexture": "victorian/WoodenFloor_02"
+    "floorTexture": "procedural/boards"
   }
 }

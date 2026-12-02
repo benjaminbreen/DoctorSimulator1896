@@ -79,6 +79,8 @@
     "ceiling": "#f2f3f0",
     "trim": "#40311f",
     "wallTexture": "props/Wallpaper_Vintage",
-    "floorTexture": "victorian/WoodenFloor_01"
+    "floorTexture": "procedural/boards",
+    "floorBoardWidth": 0.064,
+    "floorRoughness": 0.55
   }
 }

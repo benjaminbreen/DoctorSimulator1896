@@ -85,7 +85,8 @@ export function createLook(runtime) {
       : runtime.values.cameraMode === 'hero'
         ? 'heroZoom'
         : 'cameraZoom';
-    runtime.set(key, runtime.values[key] * Math.exp(event.deltaY * rate));
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? element.clientHeight : 1;
+    runtime.set(key, runtime.values[key] * Math.exp(event.deltaY * unit * rate));
   };
 
   return {

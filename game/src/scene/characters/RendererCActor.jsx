@@ -1,3 +1,4 @@
+import { markIllustratedActor } from '../hopperShading.js';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useFrame, useLoader, useThree } from '@react-three/fiber';
@@ -175,6 +176,7 @@ export default function RendererCActor({ recipe, manifest, onReady, onSettled, p
     eyelashes.updateLook(look);
     wardrobe.update({seated:false,outfit:look.outfit,apron:look.outfit==='work-apron',palette:look.palette,fabric:look.fabric,fabricScale:look.fabricScale,dt:0});
     const accessories=createPeriodAccessories(root,{cohort:recipe.cohort,frame:identity.frame});accessories.updateLook(look);
+    markIllustratedActor(root);
     root.userData.preparation=Promise.all([headwearTexturesReady(),clothingTexturesReady()]);
     const lips = root.getObjectByName('Carmela_Lips');
     let mouthAnchor = null;

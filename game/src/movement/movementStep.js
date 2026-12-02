@@ -64,7 +64,11 @@ export function movementStep({ input, lookYaw, state, dt, tunables }) {
   // Face the direction of travel, not the camera.
   let yaw = state.yaw;
   if (moving) {
-    yaw = dampAngle(yaw, Math.atan2(-targetX, -targetZ), tunables.turnDamping, dt);
+    // On a hard reversal the old foot is still bearing weight until the
+    // capsule brakes. Turn with that changing travel direction.
+    const rolling = Math.hypot(velocity[0], velocity[2]) > 0.15;
+    const facing = rolling ? Math.atan2(-velocity[0], -velocity[2]) : Math.atan2(-targetX, -targetZ);
+    yaw = dampAngle(yaw, facing, tunables.turnDamping, dt);
   }
 
   return {

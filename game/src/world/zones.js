@@ -28,6 +28,7 @@ import { STREET_ROOF_ITEMS, STREET_ROOF_LADDERS } from './roofTraversal.js';
 import { generateInterior, interiorEntryTransitions, interiorZoneId } from './interiors.js';
 import {
   bookcase, vaseOfFlowers, fallenPetals, labeledBottle, reagentBottleRack, opiumPipe,
+  screen, deskSet, hatStand,
 } from './furnishings.js';
 import { labBench } from './instruments.js';
 import { daneHall, notebookTransition } from './daneHall.js';
@@ -36,6 +37,14 @@ import { lobbyItems } from './lobby.js';
 import { metClubLobbyItems } from './metClubLobby.js';
 import { newNetherlandLobbyItems } from './newNetherlandLobby.js';
 import { blueprintMouldings, friezeBand, ceilingPanel } from './mouldings.js';
+
+// The practice is upstairs in a building on Central Park South: the foyer's
+// street door opens there. Its windows face north over the park, so the
+// rooms see the real city, captured from that building's place in the map.
+const PRACTICE_BUILDING = streetItems.find((item) => item.id === 'cps-south-b-7');
+const practiceOutlook = (anchor, storey, wallNormal) => ({
+  building: PRACTICE_BUILDING, anchor, storey, wallNormal,
+});
 
 export const zones = {
   'dane-hall': daneHall,
@@ -47,6 +56,8 @@ export const zones = {
     // the parlor's lace and drapery. `interior` here only dresses the
     // windows — no `building`, so the view stays the procedural sky.
     interior: { wealth: 'middling', role: 'office', seed: 41 },
+    // First floor up; the window wall is the room's north wall.
+    outlook: practiceOutlook([0, 1.9, -5.25], 4.5, [0, 0, -1]),
     // The filled bookcase is built in code because its boards and books are
     // not worth hand-authoring as JSON. It stands against the west party wall
     // south of the chimney breast.
@@ -54,6 +65,20 @@ export const zones = {
       { id: 'harvard-notebook', kind: 'furniture', position: [-0.84, 1.08, 6.15], size: [0.25, 0.035, 0.33], color: '#354539', collider: false },
       { id: 'harvard-notebook-label', kind: 'wallArt', artTexture: '/textures/dane-hall/notebook.webp', moulding: 'none', pitch: -Math.PI / 2, position: [-0.84, 1.100, 6.15], size: [0.25, 0.33, 0.002], collider: false },
       ...bookcase('bookcase-west', -3.65, 3.1, Math.PI / 2, { height: 2.4, width: 2.2, depth: 0.4 }),
+      // The working furniture of a general practice: the desk in use, test
+      // types on the pier between the windows where the patient's chair faces
+      // them, a screen to undress behind at the head of the couch, and jars
+      // on the instrument cabinet. The desk top is 0.913m.
+      ...deskSet('desk-set', -0.3, 0.913, -2.95),
+      { id: 'test-types', kind: 'wallArt', art: 'test-types', position: [0, 1.7, -5.02], size: [0.42, 0.84, 0.04], yaw: 0, moulding: 'ebony', mount: 0.015, frameRail: 0.03, collider: false },
+      ...screen('exam-screen', 3.6, -1.45, -Math.PI / 2, { leafWidth: 0.5, panel: '#6f7258', frame: '#2f2216' }),
+      ...hatStand('hat-stand', 3.45, 4.55),
+      // Label-out toward the room, which is west.
+      ...[
+        labeledBottle('cabinet-jar-a', 3.5, 1.152, -3.45, { labelText: 'SPT. VINI', liquid: '#d8d4c8', height: 0.24, radius: 0.065 }),
+        labeledBottle('cabinet-jar-b', 3.5, 1.152, -2.6, { labelText: 'ACID. CARBOL.', liquid: '#c9a9a0', height: 0.2, radius: 0.05 }),
+        labeledBottle('cabinet-jar-c', 3.55, 1.152, -2.35, { labelText: 'TINCT. IODI', liquid: '#4a2410', height: 0.14, radius: 0.04 }),
+      ].flat().map((item) => ({ ...item, yaw: -Math.PI / 2 })),
       // The study behind the portière: a working bench under the sconce with
       // the dispensary glass turned label-out, shelving on the party wall,
       // and the pipe on the side table by the east wall.
@@ -93,6 +118,7 @@ export const zones = {
     blueprint: waitingBlueprint,
     lighting: waitingLighting,
     interior: { wealth: 'grand', role: 'parlor', seed: 17 },
+    outlook: practiceOutlook([0, 2.0, -6.0], 4.5, [0, 0, -1]),
     // A room for show gets the dado as well. The vase stands on the centre
     // table: `Table_02` is 1.0588m to its top.
     extraItems: [
@@ -127,6 +153,7 @@ export const zones = {
   foyer: {
     blueprint: foyerBlueprint,
     lighting: foyerLighting,
+    outlook: practiceOutlook([0, 1.55, 7.75], 0, [0, 0, 1]),
     extraItems: lobbyItems(foyerBlueprint),
     features: ['dandies', 'lobby-staff'],
   },
@@ -177,6 +204,8 @@ export const zones = {
       'street-speaker',
       'park-gardener',
       'sailor-boy',
+      'wheelman',
+      'staged-event',
       'hotel-doormen',
       'street-police',
       'posted-npcs',

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 // The park's simple trees: a trunk and a few rounded lobes, one outline per
 // species. ParkShell draws them. With the 'rounded' and 'clustered' tree
@@ -59,9 +59,8 @@ function hash01(seed) {
 
 const paint = new THREE.Color();
 
-// The 'clustered' style: a shorter tree whose crown is a bunch of round
-// balls starting low on the trunk, instead of a few flat lobes held high.
-// Conifers and poplars keep their stacked outline and only lose height.
+// Clustered broadleaf crowns follow the forks. Conifers and poplars keep
+// the narrow, stacked outline of the species.
 const STACKED = new Set(['pine', 'cypress', 'poplar']);
 const FLAT_TOPPED = new Set(['elm', 'old-elm', 'compound', 'ailanthus']);
 
@@ -92,7 +91,8 @@ function clusteredTree(item, shape) {
   }
   const trunkTop = height * Math.min(shape.trunk * .62, .36);
   const radius = Math.min(height * shape.spread * 1.08, 5.5);
-  const flat = FLAT_TOPPED.has(species) ? .8 : 1;
+  const spreading = FLAT_TOPPED.has(species);
+  const flat = spreading ? .76 : 1;
   const tall = (height - trunkTop) * .5 * flat;
   const centre = base + trunkTop + tall * .92;
   const ball = (angle, out, up, size, squash, lift) => ({
@@ -100,17 +100,35 @@ function clusteredTree(item, shape) {
     s: [radius * size, Math.min(radius * size * squash, tall * 1.05), radius * size],
     color: shade(lift), r: [0, angle * 2.3, 0],
   });
-  const crowns = [ball(0, 0, 0, .78, .95, 0), ball(turn, .12, .52, .56, .9, .02)];
+  const crowns = [ball(0, 0, spreading ? .25 : 0, .78, spreading ? .68 : .95, 0), ball(turn, .18, .52, .56, .84, .02)];
+  const branches = [];
+  const upAxis = new THREE.Vector3(0, 1, 0);
+  const limb = (a, b, width) => {
+    const direction = new THREE.Vector3().subVectors(b, a);
+    const length = direction.length();
+    branches.push({
+      p: a.clone().lerp(b, .5).toArray(), s: [width, length, width], color: bark,
+      q: new THREE.Quaternion().setFromUnitVectors(upAxis, direction.normalize()).toArray(),
+    });
+  };
   const count = species === 'willow' ? 6 : 5;
   for (let index = 0; index < count; index += 1) {
     const angle = turn + index / count * Math.PI * 2 + (hash01(seed + index * 3.3) - .5) * .5;
     const up = species === 'willow' ? -.35 : (hash01(seed + index * 7.1) - .55) * .7;
-    crowns.push(ball(angle, .52 + hash01(seed + index * 1.9) * .1, up, .46 + hash01(seed + index * 5.1) * .14,
-      species === 'willow' ? 1.5 : .9, up * .03));
+    const reach = (spreading ? .78 : .59) + hash01(seed + index * 1.9) * .18;
+    const outer = ball(angle, reach, up, .46 + hash01(seed + index * 5.1) * .14,
+      species === 'willow' ? 1.5 : spreading ? .70 : .9, up * .03);
+    crowns.push(outer);
+    const fork = new THREE.Vector3(x, base + trunkTop * (.72 + .28 * hash01(seed + index)), z);
+    const tip = new THREE.Vector3(...outer.p);
+    const elbow = fork.clone().lerp(tip, .46);
+    elbow.y += height * .065;
+    limb(fork, elbow, girth * .51);
+    limb(elbow, tip, girth * .32);
   }
   // The trunk runs up into the crown, so no gap shows from below.
   const trunkHeight = trunkTop + tall * .5;
-  return { trunk: { p: [x, base + trunkHeight / 2, z], s: [girth, trunkHeight, girth], color: bark }, crowns };
+  return { trunk: { p: [x, base + trunkHeight / 2, z], s: [girth, trunkHeight, girth], color: bark }, branches, crowns };
 }
 
 // Instance entries (see lib/instances.js) for one tree item.
@@ -141,38 +159,158 @@ export function roundedTree(item, clustered = false) {
   return { trunk, crowns };
 }
 
-// Crowns are lit from above and dark underneath, which gives each lobe its
-// volume without a texture. Lobes only turn about the vertical, so the
-// geometry's own normal says which way is up.
-// soft: a paler underside, for the 'clustered' style.
+// The flared foot and the shallower bend above it also work at a branch joint.
+// The ends meet the ground, another limb, or a crown and can stay open.
+export function clusteredTrunkGeometry() {
+  const geometry = new THREE.CylinderGeometry(.34, .55, 1, 7, 2, true);
+  const position = geometry.attributes.position;
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i), z = position.getZ(i), y = position.getY(i);
+    if (y < 0) {
+      const flare = 1.28 + .21 * Math.cos(3 * Math.atan2(x, z));
+      position.setXYZ(i, x * flare, y, z * flare);
+    } else if (y === 0) {
+      position.setXYZ(i, x * .94 + .045, -.32, z * .94);
+    }
+  }
+  geometry.computeVertexNormals();
+  // Share the normal across the cylinder's split texture seam.
+  const normal = geometry.attributes.normal;
+  const a = new THREE.Vector3(), b = new THREE.Vector3();
+  for (let start = 0; start < position.count; start += 8) {
+    a.fromBufferAttribute(normal, start).add(b.fromBufferAttribute(normal, start + 7)).normalize();
+    normal.setXYZ(start, a.x, a.y, a.z);
+    normal.setXYZ(start + 7, a.x, a.y, a.z);
+  }
+  return geometry;
+}
+
+export function clusteredBarkMaterial() {
+  const material = new THREE.MeshStandardMaterial({ roughness: 1 });
+  if (typeof document !== 'undefined') {
+    const texture = new THREE.TextureLoader().load('/textures/park-start/trunk-furrows.webp');
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.wrapS = THREE.RepeatWrapping;
+    material.map = texture;
+  }
+  return material;
+}
+
+// Each lobe only turns about the vertical, so its own normal gives the
+// underside shade. Clustered crowns also carry cutout leaves.
 export function crownMaterial(soft = false) {
   const material = new THREE.MeshStandardMaterial({ roughness: 1 });
+  if (soft) {
+    // Only the upper-left atlas cell contains the solid crown. Hide the
+    // other three cells until their leaf artwork arrives.
+    const placeholder = new THREE.DataTexture(new Uint8Array([
+      255, 255, 255, 0,   255, 255, 255, 0,
+      255, 255, 255, 255, 255, 255, 255, 0,
+    ]), 2, 2);
+    placeholder.needsUpdate = true;
+    material.map = placeholder;
+    material.alphaTest = .4;
+  }
+  const wash = { value: null }, ready = { value: false };
   material.onBeforeCompile = (shader) => {
     shader.vertexShader = 'varying float vCrownUp;\n' + shader.vertexShader.replace(
       '#include <begin_vertex>', '#include <begin_vertex>\n  vCrownUp = normal.y;');
     shader.fragmentShader = 'varying float vCrownUp;\n' + shader.fragmentShader.replace(
       '#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb *= mix(' + (soft ? '0.7, 1.1' : '0.55, 1.12') + ', smoothstep(-0.7, 0.6, vCrownUp));');
+    if (!soft) return;
+    if (!wash.value) {
+      new THREE.TextureLoader().load('/textures/park-start/canopy-sprays.webp', (atlas) => {
+        material.map.dispose();
+        atlas.colorSpace = THREE.SRGBColorSpace;
+        material.map = atlas;
+      });
+      wash.value = new THREE.TextureLoader().load('/textures/park-start/canopy-wash.webp', () => { ready.value = true; });
+      wash.value.wrapS = wash.value.wrapT = THREE.RepeatWrapping;
+    }
+    shader.uniforms.canopyWash = wash;
+    shader.uniforms.canopyWashReady = ready;
+    shader.vertexShader = 'varying vec3 vLeafPosition, vLeafWeight;\n' + shader.vertexShader.replace(
+      '#include <begin_vertex>', `#include <begin_vertex>
+      vec3 leafPoint = position;
+      #ifdef USE_INSTANCING
+        leafPoint *= vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+        leafPoint += instanceMatrix[3].xyz;
+      #endif
+      vLeafWeight = abs(normal);
+      vLeafPosition = leafPoint * .29;`);
+    shader.fragmentShader = 'uniform sampler2D canopyWash; uniform bool canopyWashReady; varying vec3 vLeafPosition, vLeafWeight;\n' + shader.fragmentShader.replace(
+      '#include <roughnessmap_fragment>', `#ifdef HOPPER_SHADING
+      if (illustration.x > .5 && canopyWashReady) {
+        vec3 w = vLeafWeight * vLeafWeight;
+        w /= max(.001, w.x + w.y + w.z);
+        float mark = dot(w, vec3(texture2D(canopyWash, vLeafPosition.zy).r,
+          texture2D(canopyWash, vLeafPosition.xz).r, texture2D(canopyWash, vLeafPosition.xy).r));
+        float light = smoothstep(.24, .76, mark);
+        diffuseColor.rgb *= mix(vec3(.69, .83, .99), vec3(1.66, 1.53, 1.25), light);
+      }
+      #endif
+      #include <roughnessmap_fragment>`);
   };
-  material.customProgramCacheKey = () => 'rounded-crown-v1-' + soft;
+  material.customProgramCacheKey = () => 'rounded-crown-v2-' + soft;
   return material;
 }
 
 // A ball with a few broad swellings, so a crown is not a perfect sphere and
 // each lobe looks different once it is turned.
-// detail 3 and a smaller swell give the smoother ball of the 'clustered' style.
-export function crownGeometry(detail = 2, amount = .22) {
+export function crownGeometry(detail = 2, amount = .22, sprays = false) {
   const geometry = new THREE.IcosahedronGeometry(1, detail);
   const position = geometry.attributes.position;
   const point = new THREE.Vector3();
   for (let i = 0; i < position.count; i += 1) {
     point.fromBufferAttribute(position, i).normalize();
     const swell = Math.sin(point.x * 3.1 + 1.3) * Math.sin(point.y * 2.7 + .4) * Math.sin(point.z * 3.4 + 2.1);
-    point.multiplyScalar(1 + swell * amount);
+    const scallop = sprays ? .085 * Math.sin(8 * point.x + 2 * point.y) * Math.cos(7 * point.z - point.x) : 0;
+    point.multiplyScalar(1 + swell * amount + scallop);
     position.setXYZ(i, point.x, point.y, point.z);
   }
   // Icosahedron triangles do not share vertices, so join them first or each
   // face would get its own normal and the crown would look cut from facets.
   const joined = mergeVertices(geometry.deleteAttribute('normal').deleteAttribute('uv'));
   joined.computeVertexNormals();
-  return joined;
+  return sprays ? addLeafSprays(joined) : joined;
+}
+
+function addLeafSprays(joined) {
+  const coreUV = new THREE.BufferAttribute(new Float32Array(joined.attributes.position.count * 2), 2);
+  for (let i = 0; i < coreUV.count; i++) coreUV.setXY(i, .25, .75);
+  joined.setAttribute('uv', coreUV);
+
+  const positions = [], normals = [], uvs = [], indices = [];
+  const samples = joined.attributes.position, normal = new THREE.Vector3();
+  // Sample the modeled surface so the base of every spray is buried in leaves.
+  const face = joined.index;
+  const origins = Array.from({ length: samples.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(samples, i));
+  const points = origins.slice();
+  for (let i = 0; i < face.count; i += 3) {
+    if (i % 9 === 0) continue;
+    points.push(origins[face.getX(i)].clone().add(origins[face.getX(i + 1)]).add(origins[face.getX(i + 2)]).multiplyScalar(1 / 3));
+  }
+  for (const [i, origin] of points.entries()) {
+    normal.copy(origin).normalize();
+    const side = new THREE.Vector3().crossVectors(normal, new THREE.Vector3(0, 1, 0));
+    if (side.lengthSq() < .001) side.set(1, 0, 0);
+    side.normalize().applyAxisAngle(normal, hash01(i) * Math.PI * 2);
+    const tip = new THREE.Vector3().crossVectors(normal, side).multiplyScalar(.46).addScaledVector(normal, .23);
+    origin.addScaledVector(normal, -.092);
+    side.multiplyScalar(.27 + .09 * hash01(i + .3));
+    const base = positions.length / 3;
+    const cell = 1 + Math.floor(hash01(i + .8) * 3);
+    for (const [u, v] of [[0, 0], [1, 0], [1, 1], [0, 1]]) {
+      positions.push(...origin.clone().addScaledVector(side, 2 * u - 1).addScaledVector(tip, v).toArray());
+      normals.push(normal.x, normal.y, normal.z);
+      uvs.push((cell % 2 + .012 + u * .976) * .5, (1 - Math.floor(cell / 2) + .012 + v * .976) * .5);
+    }
+    indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+  const fringe = new THREE.BufferGeometry();
+  fringe.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  fringe.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  fringe.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  fringe.setIndex(indices);
+  return mergeGeometries([joined, fringe]);
 }

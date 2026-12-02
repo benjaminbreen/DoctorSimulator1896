@@ -5,6 +5,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { solarRamps } from '../world/solar.js';
 import { streetItems, STREET_LEVEL } from '../world/streetGrid.js';
 import { parkItems } from '../world/centralPark.js';
+import { terrainHeight } from '../world/terrain.js';
 import { FACES,facadeBrickFinish } from '../world/facade.js';
 import { createFacadeMaterial, FACADE_TEXTURE_URLS } from './facadeMaterials.js';
 
@@ -198,9 +199,14 @@ function buildProxy(hostId, facadeTextures) {
   const canopies = [];
   for (const item of parkItems) {
     if (item.kind !== 'tree') continue;
-    const { trunkH, trunkR, canopyR } = item.tree;
+    // Tree items carry only species and height now; the massing is sized
+    // from the height, in the proportions of the park's broadleaf models.
+    const { height } = item.tree;
+    const trunkH = height * 0.4;
+    const trunkR = item.size[0] / 2;
+    const canopyR = height * 0.3;
     const [x, , z] = item.position;
-    const ground = item.position[1] - item.size[1] / 2;
+    const ground = terrainHeight(x, z);
     const trunk = new THREE.CylinderGeometry(trunkR * 0.8, trunkR * 1.3, trunkH, 5);
     trunk.translate(x, ground + trunkH / 2, z);
     trunks.push(trunk);
@@ -223,7 +229,10 @@ function buildProxy(hostId, facadeTextures) {
   return { scene, sky, disposables };
 }
 
-export default function WindowView({ holes, building, runtime, anchor }) {
+// `wallNormal` is the outward normal of the window wall in the room's own
+// frame (generated rooms put the street to the south, +z). `storey` lifts the
+// capture for a room above the ground floor.
+export default function WindowView({ holes, building, runtime, anchor, wallNormal = [0, 0, 1], storey = 0 }) {
   const gl = useThree((state) => state.gl);
   const lastBucket = useRef(null);
   const facadeSources = useLoader(THREE.TextureLoader, FACADE_COLOR_URLS);
@@ -242,8 +251,8 @@ export default function WindowView({ holes, building, runtime, anchor }) {
     });
     const camera = new THREE.CubeCamera(0.5, 1200, target);
 
-    // The interior is authored with its street wall to the south, so rotate
-    // local directions onto the building's real outward normal.
+    // Rotate the window wall's local direction onto the building's real
+    // outward normal.
     const normal = FACES[building.windowFaces?.[0] ?? '+z'].normal;
 
     // Capture from the middle of the facade, just outside it, at the same
@@ -252,11 +261,11 @@ export default function WindowView({ holes, building, runtime, anchor }) {
     const halfDepth = (normal[2] !== 0 ? building.size[2] : building.size[0]) / 2;
     camera.position.set(
       building.position[0] + normal[0] * (halfDepth + 0.8),
-      STREET_LEVEL + anchor[1],
+      STREET_LEVEL + storey + anchor[1],
       building.position[2] + normal[2] * (halfDepth + 0.8),
     );
     const toWorld = new THREE.Matrix3().setFromMatrix4(
-      new THREE.Matrix4().makeRotationY(Math.atan2(normal[0], normal[2])),
+      new THREE.Matrix4().makeRotationY(Math.atan2(normal[0], normal[2]) - Math.atan2(wallNormal[0], wallNormal[2])),
     );
 
     const material = new THREE.ShaderMaterial({
@@ -273,12 +282,12 @@ export default function WindowView({ holes, building, runtime, anchor }) {
         uBoxHalf: { value: new THREE.Vector3(46, 26, 46) },
         uHaze: { value: new THREE.Color('#c9cbc6') },
         uBrightness: { value: 1 },
-        uHazeAmount: { value: 0.12 },
+        uHazeAmount: { value: 0.06 },
       },
     });
 
     return { scene, sky, camera, target, material, disposables };
-  }, [building, anchor, facadeTextures]);
+  }, [building, anchor, facadeTextures, wallNormal, storey]);
 
   useFrame(() => {
     const time = runtime.values.timeOfDay;
@@ -309,12 +318,15 @@ export default function WindowView({ holes, building, runtime, anchor }) {
       // Haze thickens toward dusk and takes the horizon's colour, so the
       // glass and the captured distance agree.
       rig.scene.fog.color.copy(uniforms.uHorizon.value);
-      rig.scene.fog.density = 0.006 + golden * 0.004 + night * 0.004;
+      rig.scene.fog.density = 0.0038 + golden * 0.003 + night * 0.004;
       rig.material.uniforms.uHaze.value.copy(uniforms.uHorizon.value);
 
       rig.camera.update(gl, rig.scene);
     }
-    rig.material.uniforms.uBrightness.value = 0.4 + ramps.daylight * 0.8;
+    // The capture is unlit colour, so the pane sets its light: never above
+    // about 0.8, where the tone mapper bleaches a sunlit view to white haze,
+    // and near dark after sunset, or the park glows green at night.
+    rig.material.uniforms.uBrightness.value = 0.06 + ramps.daylight * 0.74;
   });
 
   useEffect(

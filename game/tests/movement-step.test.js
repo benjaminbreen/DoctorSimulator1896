@@ -158,3 +158,14 @@ test('slide leaves velocity moving away from the wall alone', () => {
   const velocity = [2, 0, 3];
   assert.deepEqual(applySlide(velocity, [1, 0, 0]), velocity);
 });
+
+test('reversing a sprint brakes before the body turns around', () => {
+  const start = { ...freshState(), velocity: [0, 0, -tunables.runSpeed] };
+  const reverse = { ...FORWARD, run: true, z: -1 };
+  const first = movementStep({ input: reverse, lookYaw: 0, state: start, dt: DT, tunables }).state;
+  assert.ok(first.velocity[2] < -0.15);
+  assert.equal(first.yaw, 0);
+  const settled = run(first, reverse, 0, 90);
+  assert.ok(settled.velocity[2] > 0);
+  assert.ok(Math.abs(settled.yaw) > Math.PI - 0.01);
+});

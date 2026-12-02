@@ -449,11 +449,10 @@ export default function PlayerRig({
         return;
       }
     }
+    const cameraYaw = gameDebug.stats.cameraYaw ?? look.look.yaw;
     const result = movementStep({
       input: movementInput,
-      // Movement is relative to the active camera's yaw (hero mode follows
-      // the player's facing, not the mouse).
-      lookYaw: gameDebug.stats.cameraYaw ?? look.look.yaw,
+      lookYaw: cameraYaw,
       state,
       dt,
       tunables: runtime.values,

@@ -8,6 +8,7 @@ import {
 import { getInteraction, subscribe } from '../world/interaction.js';
 import { examinationFocus, subscribeExamination } from '../consultation/examPresentation.js';
 import { HopperPaintPass } from './hopperPaint.js';
+import { IllustratedInk } from './illustratedInk.js';
 import { SeuratPaintPass } from './seuratPaint.js';
 import { hopperFigure, hopperSurface } from './hopperShading.js';
 import { StageSetEffect, stageSetMounted, stageSetTarget } from './stageSet.js';
@@ -130,7 +131,11 @@ export default function Effects({ runtime, indoors }) {
   const composerRef = useRef();
   const stageSet = useStageSet(runtime);
   const examineFocus = useExamineFocus();
-  const painted = useTuning(runtime, 'paintStyle') !== 'off';
+  const style = useTuning(runtime, 'paintStyle');
+  const illustrated = style === 'illustrated';
+  const painted = style !== 'off' && !illustrated;
+  const ink = useMemo(() => illustrated ? new IllustratedInk() : null, [illustrated]);
+  useEffect(() => () => ink?.dispose(), [ink]);
   const dots = useTuning(runtime, 'paintMethod') === 'dots';
   const dpr = useThree((state) => state.viewport.dpr);
   const camera = useThree((state) => state.camera);
@@ -179,11 +184,11 @@ export default function Effects({ runtime, indoors }) {
       values.hopperFigureSplit * on, values.hopperFigureSplitSoftness,
     ]);
     if (bloom) {
-      bloom.intensity = values.bloomIntensity;
+      bloom.intensity = values.bloomIntensity * (illustrated ? .64 : 1);
       bloom.luminanceMaterial.threshold = values.bloomThreshold;
     }
     if (ao) {
-      const intensity = values.aoIntensity;
+      const intensity = values.aoIntensity * (illustrated ? .72 : 1);
       const radius = values.aoRadius;
       // Writes go through n8ao's Proxy, and some of them rebuild render
       // targets, so only push a value that actually changed.
@@ -211,7 +216,7 @@ export default function Effects({ runtime, indoors }) {
       // Examination adds its own shaped room falloff in the consultation UI.
       // Doubling the full-screen vignette buried the patient and the set.
       const examScale = examineFocus ? 0.62 : 1;
-      vignette.darkness = vignetteBase * values.vignetteAmount * examScale;
+      vignette.darkness = vignetteBase * values.vignetteAmount * examScale * (illustrated ? .58 : 1);
     }
   });
 
@@ -222,11 +227,12 @@ export default function Effects({ runtime, indoors }) {
     // Steps are rare by design, so a rebuild per step is cheap.
     // Keyed on the paint pass too: swapping one pass object for another in a
     // live composer leaves the new one out of the chain.
-    <EffectComposer key={`${dpr}:${painted && dots}`} ref={composerRef} multisampling={multisampling}>
+    <EffectComposer key={`${dpr}:${illustrated}:${painted && dots}`} ref={composerRef} multisampling={multisampling}>
       {/* Each effect is switched in and out of the chain rather than turned
           down to zero: a pass that still runs still costs its full-screen
           work, which is the whole point when measuring where frames go. */}
       {/* First: reads the figure mark from the raw scene's alpha. */}
+      {ink ? <primitive object={ink.maskPass} /> : <></>}
       {hopperPass ? <primitive object={hopperPass.maskPass} /> : <></>}
       {/* Not under Seurat: the dabs average away contact shading. */}
       {(indoors || runtime.values.aoOutdoors) && runtime.values.aoEnabled && !(painted && dots) ? (
@@ -257,6 +263,7 @@ export default function Effects({ runtime, indoors }) {
       <ToneMapping mode={TONE_MAPPING_MODES[runtime.values.toneMapping] ?? ToneMappingMode.AGX} />
       {/* After the tone map: palette and value steps are judged on the
           finished picture. A Pass, so it splits the effect chain here. */}
+      {ink ? <primitive object={ink} /> : <></>}
       {hopperPass ? <primitive object={hopperPass} /> : <></>}
       {/* Mounted indoors too so the settings menu's contrast slider works
           everywhere; at default contrast the indoor pass is a no-op. */}

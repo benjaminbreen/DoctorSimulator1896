@@ -25,6 +25,19 @@ export function mix(a, b, amount) {
     .join('')}`;
 }
 
+// Varnished woodwork as a photographed grain instead of a flat colour. The
+// two wood sets average about #371f0f (walnut) and #683917 (warm oak); a grey
+// tint darkens one toward the colour a room asks for while keeping the
+// texture's own hue. Returns item fields: `finish`, `tint`, a slight bevel.
+export function woodFinish(color) {
+  const [r, g, b] = parse(color);
+  const lum = 0.3 * r + 0.59 * g + 0.11 * b;
+  const [finish, mean] = lum <= 48 ? ['metclub:walnut', 36] : ['metclub:oak', 67];
+  const level = Math.round(255 * Math.min(1, Math.max(0.45, lum / mean)));
+  const grey = level.toString(16).padStart(2, '0');
+  return { finish, tint: `#${grey}${grey}${grey}`, shape: 'roundedBox', bevelRadius: 0.004 };
+}
+
 function bounds(outline) {
   const xs = outline.map(([x]) => x);
   const zs = outline.map(([, z]) => z);
@@ -106,7 +119,7 @@ export function blueprintMouldings(blueprint, options = {}) {
   for (const wall of blueprint.walls) {
     const { alongX, length, halfThickness, wallAt, inward, offset } = frameOf(wall, centre);
 
-    const member = (id, y, memberHeight, factor, color) => {
+    const member = (id, y, memberHeight, factor, color, wood = false) => {
       const thickness = 0.09 * factor;
       for (const [from, to] of spansFor(wall, length, y - memberHeight / 2, y + memberHeight / 2)) {
         const along = (from + to) / 2 + offset;
@@ -122,20 +135,25 @@ export function blueprintMouldings(blueprint, options = {}) {
           yaw: 0,
           color,
           collider: false,
+          ...(wood ? woodFinish(color) : {}),
         });
       }
     };
 
     // Each moulding is stepped rather than one flat board. A single box
     // reads as a painted stripe; the step is what catches the light.
-    member('skirting', floorY + 0.11, 0.22, 1.0, trim);
-    member('skirting-cap', floorY + 0.245, 0.05, 1.9, trim);
+    member('skirting', floorY + 0.11, 0.22, 1.0, trim, true);
+    member('skirting-cap', floorY + 0.245, 0.05, 1.9, trim, true);
+    // A painted dado: the wall below the rail in hard oil paint, which could
+    // be washed, under distemper that could not. Very thin, so it reads as
+    // paint and not as panelling.
+    if (options.dadoPaint) member('dado-paint', floorY + 0.475, 0.95, 0.12, options.dadoPaint);
     if (dado) {
-      member('chair-rail', floorY + 0.95, 0.07, 2.0, trim);
-      member('chair-bead', floorY + 0.895, 0.03, 1.3, trim);
+      member('chair-rail', floorY + 0.95, 0.07, 2.0, trim, true);
+      member('chair-bead', floorY + 0.895, 0.03, 1.3, trim, true);
     }
-    member('picture-rail', railY, 0.05, 1.9, trim);
-    member('picture-bead', railY - 0.045, 0.03, 1.2, trim);
+    member('picture-rail', railY, 0.05, 1.9, trim, true);
+    member('picture-bead', railY - 0.045, 0.03, 1.2, trim, true);
     // Cornice takes the ceiling's colour, not the trim's: it is plaster run
     // in place, and it was whitened with the ceiling.
     member('cornice', floorY + height - 0.1, 0.2, 2.6, ceiling);

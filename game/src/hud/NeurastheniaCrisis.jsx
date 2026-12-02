@@ -20,7 +20,7 @@ export default function NeurastheniaCrisis({ runtime, worldClock, consultationAc
   useEffect(() => runtime.onChange((id, value) => {
     if (id === 'expandedNeurasthenia') setExpanded(value);
   }), [runtime]);
-  const irisScale = expanded ? 1 - 0.7 * stageSetTarget(runtime.values, player.neurasthenia) : 1;
+  const irisScale = expanded ? 1 - 0.9 * stageSetTarget(runtime.values, player.neurasthenia) : 1;
   const showCard = crisis && !consultationActive && !acknowledged;
   const cardRef = useDismissableOverlay(showCard, seekRelief);
 
