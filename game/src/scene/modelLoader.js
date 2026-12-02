@@ -2,13 +2,17 @@ import { GLTFLoader as ThreeGLTFLoader } from 'three/addons/loaders/GLTFLoader.j
 
 // R3F caches an entire URL array as one request. Sharing the per-file promise
 // avoids decoding the same model again in another array or during preloading.
+// Loads start in the order they were asked for, foreground before background.
+// Newest-first let a late figure or the player's detail mesh overtake furniture
+// that a waiting stage had asked for earlier.
 const models = new Map();
-const queue = [];
+const foreground = [];
+const background = [];
 let active = 0;
 function pump() {
-  while (active < 4 && queue.length) {
+  while (active < 4 && (foreground.length || background.length)) {
     active++;
-    queue.shift()();
+    (foreground.shift() ?? background.shift())();
   }
 }
 export class GLTFLoader extends ThreeGLTFLoader {
@@ -16,8 +20,8 @@ export class GLTFLoader extends ThreeGLTFLoader {
     const key = this.manager.resolveURL((this.path ?? '') + url);
     let record = models.get(key);
     if (record && !this.background && record.start) {
-      const index = queue.indexOf(record.start);
-      if (index >= 0) { queue.splice(index, 1); queue.unshift(record.start); }
+      const index = background.indexOf(record.start);
+      if (index >= 0) { background.splice(index, 1); foreground.push(record.start); }
       record.signal = null;
     }
     let pending = record?.promise;
@@ -39,8 +43,7 @@ export class GLTFLoader extends ThreeGLTFLoader {
           catch (error) { finish(reject)(error); }
         };
         record.start = start;
-        if (this.background) queue.push(start);
-        else queue.unshift(start);
+        (this.background ? background : foreground).push(start);
         pump();
       });
       record.promise = pending;

@@ -40,6 +40,11 @@ import { GAPSTOW } from '../world/gapstow.js';
 import { SHELTERS } from '../world/rusticwork.js';
 import { SAILOR_BOY_ROUTE } from '../world/sailorBoy.js';
 import { terrainHeight } from '../world/terrain.js';
+import { DANDY_MODEL_FILE, DANDY_MOTION_FILE } from '../world/dandies.js';
+import { LOBBY_STAFF_MODELS } from '../world/lobbyStaff.js';
+import { PEDESTRIAN_STRAWHAT_MOTION_FILE } from '../world/pedestrianCatalog.js';
+import { HOTEL_DOORMAN_MODEL_FILE, HOTEL_DOORMAN_MOTION_FILE } from '../world/hotelDoormen.js';
+import { TEDDY_ROOSEVELT_MODEL_FILE, TEDDY_ROOSEVELT_MOTION_FILE } from '../world/teddyRoosevelt.js';
 import { deriveRoom, validateBlueprint } from '../world/blueprint.js';
 import { dressWindows } from '../world/windowDressing.js';
 import { illustration } from './hopperShading.js';
@@ -110,6 +115,14 @@ const PARK_FEATURE_DISTRICT = {
 };
 const INTERIOR_STAGE_LABELS = ['core', 'dressing', 'props', 'cast'];
 const OFFICE_STAGE_LABELS = ['core', 'essentials', 'dressing', 'props', 'study', 'study-props', 'cast'];
+// Model and motion files of the figures that stand in rooms. Kept here, not
+// read from the components, so warming does not load their code early.
+const ROOM_FIGURE_FILES = {
+  dandies: [DANDY_MODEL_FILE, DANDY_MOTION_FILE],
+  'lobby-staff': [...Object.values(LOBBY_STAFF_MODELS), PEDESTRIAN_STRAWHAT_MOTION_FILE],
+  'hotel-doormen': [HOTEL_DOORMAN_MODEL_FILE, HOTEL_DOORMAN_MOTION_FILE],
+  'street-speaker': [TEDDY_ROOSEVELT_MODEL_FILE, TEDDY_ROOSEVELT_MOTION_FILE],
+};
 const OFFICE_ESSENTIALS = new Set(['desk', 'desk-chair', 'patient-chair-e', 'desk-lamp', 'hearth', 'gasolier',
   'sconce-mantel-n', 'sconce-mantel-s']);
 
@@ -613,15 +626,26 @@ function SceneContents({
 
   const gl = useThree((state) => state.gl);
   const [stage, setStage] = useState(0);
+  // Every room starts its furniture and figures once the core is up. Left to
+  // each stage, they did not start until the stage before was on screen.
+  // Keyed by a string: generated interiors build a new zone and room every
+  // render, and a changed key cancels the queued downloads.
+  const roomFigures = (zone.features ?? []).flatMap(id => ROOM_FIGURE_FILES[id] ?? []).join(',');
+  const roomModels = room.exterior ? '' : room.furnitureBoxes.map(item => item.model ?? '').join(',');
+  const warmItems = useRef(null);
+  warmItems.current = office ? [...office.essentials, ...office.dressing, ...office.studyModels]
+    : room.furnitureBoxes.filter(item => item.model);
   useEffect(() => {
-    if (!coreReady || !office) return undefined;
+    if (!coreReady || !roomModels) return undefined;
+    const props = warmItems.current;
+    const figures = roomFigures ? roomFigures.split(',') : [];
     let cancel;
     let left = false;
     import('./PropModels.jsx').then(module => {
-      if (!left) cancel = module.warmPropModels([...office.essentials, ...office.dressing, ...office.studyModels], gl);
+      if (!left) cancel = module.warmPropModels(props, gl, figures);
     }).catch(() => {});
     return () => { left = true; cancel?.(); };
-  }, [coreReady, gl, office]);
+  }, [coreReady, gl, roomModels, roomFigures]);
   const [bootComplete, setBootComplete] = useState(false);
   // A patient model is 6–10 MB. Fetched during boot it competes with the
   // room's own assets, so wait until the room is up.

@@ -279,6 +279,8 @@ export default function PlayerAvatar({ runtime, onReady, loadDetail, shotMode })
     let cancelled = false;
     const loader = new GLTFLoader();
     configure(loader);
+    // The coarse figure is already on screen; room models come first.
+    loader.background = true;
     loader.loadAsync(playerDetailUrl()).then(async ({ scene: detail }) => {
       // Prepare the new vertex buffers at the next pause in locomotion.
       while (!shotMode && !cancelled && (gameDebug.player.moveRequested || !gameDebug.player.grounded)) {

@@ -414,6 +414,54 @@ player figure (5.2 MB, on screen at the reveal), the laboratory bench's wood
 (6.8 MB) and the bottles. Those textures are already lossy and detailed;
 smaller encodings lost visible quality.
 
+## December 2 clothing atlas seams
+
+The modular garments sample a cleaned copy of each Tripo atlas
+(`scripts/materials/build-clothing-fabrics.mjs`). Tripo packs the coat, shirt,
+skin and hair into one atlas with the islands touching. The build's blur and
+the painted style's mip bias on textiles both mixed shirt and skin colour into
+the edges of the cloth islands, which showed as pale streaks over dark coats.
+The build now keeps only the texels that fabric triangles cover and fills the
+rest from them before blurring. The eight Tripo atlases are about a quarter
+smaller (2.05 MB to 1.59 MB in all), since the filled gaps compress well.
+
+## December 2 room furniture and figures
+
+Three changes to how rooms load:
+
+- Every room now starts downloading its furniture models and its standing
+  figures (dandies, lobby staff, doormen) as soon as its core is on screen.
+  Before, only the consulting office did this, and other rooms waited until
+  the dressing stage was shown (`GameCanvas.jsx`).
+- The model queue (`modelLoader.js`) starts loads in the order they were
+  asked for, with all foreground loads ahead of background ones. It used to
+  put each new request first, so a late figure or the player's detail mesh
+  overtook furniture a stage was already waiting for. The player's detail
+  mesh is now a background load.
+- Streaming preparation (`prepareStage.js`) keeps working until 4 ms of a
+  frame is spent, instead of waiting a frame per batch of compiles, per
+  texture and per upload batch. The office's 439 materials took 3.3 s of
+  mostly idle frames to prepare.
+
+Production build, empty cache, 20 Mbps, two runs of each build (seconds from
+navigation; the runs agreed within 0.1 s except where a range is given):
+
+| Room | Furniture shown, before | After | Figures, before | After |
+| --- | ---: | ---: | --- | --- |
+| Consulting office (all stages) | 13.5 | 9.0 | – | – |
+| Foyer | 5.5–5.7 | 4.4 | dandy 5.8–6.0, hall boy 7.8–8.0 | 4.6, 7.1 |
+| New Netherland lobby | 6.8 | 5.9 | doorman 8.4, bellhop and maid 9.4 | 6.8, 9.2 |
+| Waiting room | 6.4 | 6.2 | – | – |
+
+The waiting room's dressing stage now appears about 1.3 s later, because
+its furniture shares the connection with the dressing textures. Long tasks
+during the office load and frame intervals during a 24 s walk through the
+streaming park were the same before and after (4–5 frames over 33 ms, none
+over 50 ms). The lobby staff still wait for `strawhat-motions.glb` (3.4 MB,
+of which they use 3 of 23 clips). One old-build run left the waiting room
+stuck before its furniture stage, as seen earlier in about 1 in 7 loads;
+the cause is not known.
+
 ## November 5 park startup and frame pacing
 
 Scene preparation reuses the live instance buffers, keeps LOD geometry out

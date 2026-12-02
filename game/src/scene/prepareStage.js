@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 
 const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+// Streaming work shares frames with play. Waiting a frame per batch or per
+// texture made the office's dressing take 3 s on an idle main thread, so work
+// continues until this much of a frame is spent.
+const STREAM_BUDGET_MS = 4;
 const shadowSides = [THREE.BackSide, THREE.FrontSide, THREE.DoubleSide];
 const depthVariants = new WeakMap();
 
@@ -112,12 +116,18 @@ export async function prepareStage(renderer, root, camera, scene, cancelled, str
   const compileRoot = new THREE.Group();
   for (const { proxy } of proxies) compileRoot.add(proxy);
   const streamBatchSize = typeof streaming === 'number' ? streaming : 8;
+  let frameDeadline = 0;
+  const pace = async () => {
+    if (performance.now() < frameDeadline) return;
+    await nextFrame();
+    frameDeadline = performance.now() + STREAM_BUDGET_MS;
+  };
   const compile = async (offscreen = true) => {
     const all = compileRoot.children;
     const size = streaming ? streamBatchSize : all.length || 1;
     try {
       for (let at = 0; at < all.length; at += size) {
-        if (streaming) await nextFrame();
+        if (streaming) await pace();
         if (cancelled()) return;
         compileRoot.children = all.slice(at, at + size);
         const previous = renderer.getRenderTarget();
@@ -171,17 +181,19 @@ export async function prepareStage(renderer, root, camera, scene, cancelled, str
       if (!texture.image || texture.isRenderTargetTexture || renderer.properties.get(texture).__version === texture.version) continue;
       // Small textures can share a frame. Yield after an expensive upload so
       // preparation does not add a full frame of waiting per texture.
-      if (streaming || performance.now() >= uploadDeadline) {
+      if (streaming) await pace();
+      else if (performance.now() >= uploadDeadline) {
         await nextFrame();
-        if (cancelled()) return;
-        uploadDeadline = performance.now() + (streaming ? 2 : 4);
+        uploadDeadline = performance.now() + 4;
       }
+      if (cancelled()) return;
       renderer.initTexture(texture);
     }
     const uploads = [...proxies, ...extraDepthProxies];
     const batchSize = streaming ? streamBatchSize : 32;
     for (let at = 0; at < uploads.length; at += batchSize) {
-      await nextFrame();
+      if (streaming) await pace();
+      else await nextFrame();
       if (cancelled()) return;
       warmScene.children = [...lights, ...uploads.slice(at, at + batchSize).map(({ proxy }) => proxy)];
       const previousTarget = renderer.getRenderTarget();
