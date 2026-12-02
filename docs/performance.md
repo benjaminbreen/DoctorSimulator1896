@@ -485,9 +485,11 @@ Two further changes:
   was. Before, they built a new zone, and so a new room and furniture list,
   on every render.
 
-The foyer and lobbies still build their furniture several times while the
-figures in the same stage finish loading. Those renders are discarded
-before they are shown and dispose nothing, but they are wasted work.
+The foyer and lobbies also built their furniture 7–10 times while the
+figures in the same stage finished loading, because each retry of a
+suspended stage starts from scratch and drops `useMemo`. `PropModels` now
+keeps one build per item list until it is disposed. Every room checked
+(foyer, both lobbies, waiting room, office) builds each list once.
 
 ## November 5 park startup and frame pacing
 

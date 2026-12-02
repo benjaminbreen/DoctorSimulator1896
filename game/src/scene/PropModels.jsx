@@ -121,6 +121,11 @@ export function warmPropModels(items, gl, extraUrls = []) {
   return () => controller.abort();
 }
 
+// A stage that is still suspended renders again from scratch each time one of
+// its figures finishes loading, discarding useMemo. A lobby built its furniture
+// up to ten times that way. Keep one build per item list until it is disposed.
+const builds = new WeakMap();
+
 export default function PropModels({ items }) {
   const urls = useMemo(() => {
     const set = new Set();
@@ -141,6 +146,8 @@ export default function PropModels({ items }) {
   const loose = useMemo(() => items.filter((item) => item.dynamic), [items]);
 
   const meshes = useMemo(() => {
+    const cached = builds.get(items);
+    if (cached?.gltfs === gltfs) return cached.meshes;
     const built = [];
 
     for (const url of urls) {
@@ -236,18 +243,20 @@ export default function PropModels({ items }) {
         });
       }
     }
+    builds.set(items, { gltfs, meshes: built });
     return built;
-  }, [items, urls, byUrl]);
+  }, [items, urls, byUrl, gltfs]);
 
   useEffect(
     () => () => {
+      if (builds.get(items)?.meshes === meshes) builds.delete(items);
       for (const mesh of meshes) {
         mesh.geometry.dispose();
         mesh.material.dispose();
         mesh.dispose();
       }
     },
-    [meshes],
+    [items, meshes],
   );
 
   // Chunks past their draw distance stop rendering entirely. The check is a
