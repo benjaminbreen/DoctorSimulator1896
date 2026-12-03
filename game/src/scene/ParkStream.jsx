@@ -26,7 +26,7 @@ export default function ParkStream({ jobs, full, eager, enabled, unloadMargin, S
   const nextUnloadAt = useRef(0);
   const active = useRef(new Set());
   const nextWarmAt = useRef(0);
-  const warmed = useRef(new Set());
+  const warmed = useRef(new Map());
   const near = useRef(new Set());
   const positionAtReveal = useRef(null);
   const schedule = useMemo(() => jobs.map((job, index) => ({ ...job, index })), [jobs]);
@@ -51,14 +51,15 @@ export default function ParkStream({ jobs, full, eager, enabled, unloadMargin, S
         if (finished.current.has(job.id) || active.current.has(job.id)) continue;
         const distance = distanceToJob(position, job);
         const forecastDistance = distanceToJob(ahead, job);
-        if (Math.min(distance, forecastDistance) > job.range + 10) continue;
+        if (!full && Math.min(distance, forecastDistance) > job.range + 10) continue;
         upcoming.push([rank(job, distance, forecastDistance), job]);
       }
       upcoming.sort((a, b) => a[0] - b[0]);
       for (const [, job] of upcoming.slice(0, 3)) {
-        if (!job.preload || warmed.current.has(job.warmKey ?? job.id)) continue;
-        warmed.current.add(job.warmKey ?? job.id);
-        Promise.resolve(job.preload()).catch(() => {});
+        const key = job.warmKey ?? job.id;
+        if (!job.preload || warmed.current.has(key)) continue;
+        warmed.current.set(key, false);
+        Promise.resolve(job.preload()).catch(() => {}).then(() => warmed.current.set(key, true));
       }
     }
     if (unloadMargin && !full && !eager && clock.elapsedTime >= nextUnloadAt.current) {
@@ -90,6 +91,9 @@ export default function ParkStream({ jobs, full, eager, enabled, unloadMargin, S
       // capture shows the settled view without walking about first.
       if (!full && (distance > job.range || (!eager && ((job.stationary && !settled)
         || (movement < job.movement && !idleDetail))))) continue;
+      // A job whose preload is under way (the pond's depth bake takes seconds)
+      // would hold the queue; run another meanwhile.
+      if (warmed.current.get(job.warmKey ?? job.id) === false) continue;
       const score = rank(job, distance, distanceToJob(ahead, job));
       if (score >= best) continue;
       best = score;

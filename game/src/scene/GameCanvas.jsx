@@ -214,16 +214,23 @@ function CompiledStage({ stage, onRendered, children, streaming }) {
   );
 }
 
-// One batch of a zone's arrival: suspends on its own assets, compiles its own
-// shaders, then reports so the next batch can start. Interiors and exteriors
-// both use it — a consulting room built in one go froze for as long as a park.
+// One batch of a zone's arrival: loads its assets, compiles its shaders, then
+// reports so the next batch can start. The boundary commits empty and is filled
+// in a transition: content that suspends in a new boundary is held back by
+// React for at least 300 ms, which every batch used to pay.
 function Stage({ active, stage, onRendered, children, streaming = false }) {
-  if (!active) return null;
+  const [filled, setFilled] = useState(false);
+  useEffect(() => {
+    if (active) startTransition(() => setFilled(true));
+    else setFilled(false);
+  }, [active]);
   return (
     <Suspense fallback={null}>
-      <CompiledStage stage={stage} onRendered={onRendered} streaming={streaming}>
-        {children}
-      </CompiledStage>
+      {active && filled && (
+        <CompiledStage stage={stage} onRendered={onRendered} streaming={streaming}>
+          {children}
+        </CompiledStage>
+      )}
     </Suspense>
   );
 }

@@ -491,6 +491,44 @@ suspended stage starts from scratch and drops `useMemo`. `PropModels` now
 keeps one build per item list until it is disposed. Every room checked
 (foyer, both lobbies, waiting room, office) builds each list once.
 
+## December 2 park load time
+
+A cold load of the park took 13–17 s after the title card cleared before
+the last of its 39 batches appeared, with files served locally. Downloads
+were finished within a few seconds; the time went to two things.
+
+- React's 300 ms hold. Content that suspends inside a newly mounted Suspense
+  boundary is revealed no sooner than 300 ms after the last time any
+  fallback appeared or cleared. Nearly every batch suspended on mount, so
+  each cost at least ~350 ms, even batches with no work. `Stage` now commits
+  its boundary empty and fills it in a transition. A transition into a
+  boundary already on screen waits for its data without showing a fallback,
+  and commits as soon as it is ready.
+- The pond's depth bake (a worker, several seconds on a busy machine) held
+  the one-at-a-time queue. `ParkStream` now skips a job whose preload is
+  still running and comes back to it.
+
+Production build, cold cache, standing at the spawn, three alternating runs
+each on an M5 Pro with the machine otherwise quiet:
+
+| | Before | After |
+| --- | ---: | ---: |
+| Last batch shown, after the title card | 12.9–16.9 s | 7.5–8.9 s |
+| Last batch shown, after navigation | 15.9–21.3 s | 10.3–12.6 s |
+| Same at 20 Mbps, one run | 21.6 s | 18.3 s |
+| Consulting office complete, two runs | 6.6–7.1 s | 5.4–6.0 s |
+
+Two jobs at once finished in 6.0–6.8 s but had two to three times as many
+frames over 50 ms, so the queue stays at one.
+
+Left to do:
+
+- At 20 Mbps the park is limited by its 40 MB of files.
+- Texture uploads during preparation total about 1.7 s, mostly 1024 px webp
+  pavement and roof textures. Decoding them first with `image.decode()` did
+  not help: the cost is the upload and mipmaps. KTX2 versions would.
+- Merging carriage bodies takes about 0.5 s on the main thread.
+
 ## December 2 park pop-in
 
 Park scenery waited a long time to appear once the player was near it. Three
@@ -533,11 +571,11 @@ length before and after, now earlier because loading is earlier.
 
 Left to do:
 
-- Every lazily imported feature (bees, dandies, staged event and others)
-  still costs the 300 ms wait on its first mount.
 - The pavement near the entrance downloads 4.4 MB of textures and holds the
   queue for about 2.6 s.
-- Interior stages also suspend once each, so each pays the same 300 ms.
+
+The 300 ms wait per batch, in the park and in rooms, is covered in "December
+2 park load time" above.
 
 `ParkStream` records `park:near:`, `park:start:` and `park:stream:` marks
 per job for measuring this.
