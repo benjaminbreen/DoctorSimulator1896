@@ -106,18 +106,30 @@ function groupBounds(group) {
   return { center, radius };
 }
 
-// Renders the GLB pack pieces a zone asked for — Victorian interior sets and
-// park set dressing alike. Every converter recentres a piece with its base at
-// the origin, so a position is the model's ground-contact point. Repeated
-// anchored pieces are instanced; loose ones get their own body.
-export function warmPropModels(items, gl, extraUrls = []) {
+// Sorted and without repeats: useLoader caches by this exact list.
+export const propUrls = (items) => [...new Set(items.filter((item) => item.model).map(urlFor))].sort();
+
+function configureLoader(loader, gl) {
+  loader.setMeshoptDecoder(MeshoptDecoder);
+  loader.setKTX2Loader(getKTX2Loader(gl));
+}
+
+// Loads under the same cache key the component will use, so it mounts without
+// suspending. A stage that suspends is held back by React for at least 300 ms,
+// even when its files are already loaded.
+export function preloadPropModels(items, gl) {
+  useLoader.preload(GLTFLoader, propUrls(items), (loader) => configureLoader(loader, gl));
+}
+
+// Queues model downloads behind any a visible stage is waiting for. A stage
+// that later asks for the same file takes over the request.
+export function warmModels(urls, gl) {
   const controller = new AbortController();
   const loader = new GLTFLoader();
   loader.background = true;
   loader.signal = controller.signal;
-  loader.setMeshoptDecoder(MeshoptDecoder);
-  loader.setKTX2Loader(getKTX2Loader(gl));
-  for (const url of new Set([...items.map(urlFor), ...extraUrls])) loader.loadAsync(url).catch(() => {});
+  configureLoader(loader, gl);
+  for (const url of new Set(urls)) loader.loadAsync(url).catch(() => {});
   return () => controller.abort();
 }
 
@@ -126,18 +138,14 @@ export function warmPropModels(items, gl, extraUrls = []) {
 // up to ten times that way. Keep one build per item list until it is disposed.
 const builds = new WeakMap();
 
+// Renders the GLB pack pieces a zone asked for — Victorian interior sets and
+// park set dressing alike. Every converter recentres a piece with its base at
+// the origin, so a position is the model's ground-contact point. Repeated
+// anchored pieces are instanced; loose ones get their own body.
 export default function PropModels({ items }) {
-  const urls = useMemo(() => {
-    const set = new Set();
-    for (const item of items) if (item.model) set.add(urlFor(item));
-    return [...set].sort();
-  }, [items]);
-
+  const urls = useMemo(() => propUrls(items), [items]);
   const gl = useThree((state) => state.gl);
-  const configure = useCallback((loader) => {
-    loader.setMeshoptDecoder(MeshoptDecoder);
-    loader.setKTX2Loader(getKTX2Loader(gl));
-  }, [gl]);
+  const configure = useCallback((loader) => configureLoader(loader, gl), [gl]);
   const gltfs = useLoader(GLTFLoader, urls, configure);
   const byUrl = useMemo(
     () => new Map(urls.map((url, index) => [url, sharePackTextures(gltfs[index])])),

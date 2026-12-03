@@ -100,6 +100,18 @@ export function preloadOpeningPeople() {
   useLoader.preload(GLTFLoader, openingFiles, withMeshopt);
 }
 
+function districtPeople(district) {
+  if (!district) return POSTED_NPCS;
+  return POSTED_NPCS.filter(spec => !openingIds.has(spec.id) && parkDistrictFor(spec.position).id === district);
+}
+
+// The same lists PostedNpcs asks for, so a streamed district mounts without suspending.
+export function preloadPostedPeople(district) {
+  const specs = districtPeople(district);
+  useLoader.preload(GLTFLoader, specs.map(spec => spec.modelFile), withMeshopt);
+  useLoader.preload(GLTFLoader, specs.map(spec => spec.motionFile), withMeshopt);
+}
+
 function PostedMotions({ actors, files }) {
   const motions = useLoader(GLTFLoader, files, withMeshopt);
   useEffect(() => {
@@ -113,11 +125,7 @@ function PostedMotions({ actors, files }) {
 }
 
 export default function PostedNpcs({ runtime, opening = false, district, motionReady = true }) {
-  const specs = useMemo(() => {
-    if (opening) return openingPeople;
-    if (!district) return POSTED_NPCS;
-    return POSTED_NPCS.filter(spec => !openingIds.has(spec.id) && parkDistrictFor(spec.position).id === district);
-  }, [opening, district]);
+  const specs = useMemo(() => opening ? openingPeople : districtPeople(district), [opening, district]);
   const models = useMemo(() => opening ? openingFiles : specs.map(spec => spec.modelFile), [opening, specs]);
   const motionFiles = useMemo(() => specs.map(spec => spec.motionFile), [specs]);
   const modelGltfs = useLoader(GLTFLoader, models, withMeshopt);

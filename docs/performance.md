@@ -491,6 +491,57 @@ suspended stage starts from scratch and drops `useMemo`. `PropModels` now
 keeps one build per item list until it is disposed. Every room checked
 (foyer, both lobbies, waiting room, office) builds each list once.
 
+## December 2 park pop-in
+
+Park scenery waited a long time to appear once the player was near it. Three
+causes:
+
+- Each job downloaded its files only when it started, one job at a time,
+  with a 0.12 s pause between jobs.
+- Most jobs waited for the player to move a few metres; the crowd waited for
+  the player to stand still, so it never appeared during a walk.
+- A job's stage suspends while `useLoader` fetches its file list. React then
+  holds the stage back for at least 300 ms, even if the files are already
+  loaded. Most jobs that took about 350 ms were this wait.
+
+Changes:
+
+- `ParkStream` fetches the next three jobs in line while one prepares.
+  Fetching every nearby job at once was slower: at 20 Mbps the plaza benches
+  waited behind the pavement textures and the crowd.
+- Props, posted figures and the crowd preload under the exact file list
+  their component asks for, so the job mounts without suspending. The pond
+  depth worker starts ahead of the water job.
+- Only the heavy street features still wait for movement or stillness. The
+  crowd loads while the player walks. Plaza props rank first, and the pause
+  between jobs is gone.
+- Two jobs at once was tried and rejected: no faster, with more dropped
+  frames.
+
+Cold loads at 20 Mbps: stand 4 s at the reveal, walk 24 s, stand 6 s. Three
+interleaved runs each; times are seconds after the title card clears.
+
+| | Before | After |
+| --- | ---: | ---: |
+| All plaza props shown | 13.2–19.0 | 2.6–4.7 |
+| Crowd shown | 31 s, or not within the run | 11.7–14.7 |
+| Median wait from in range to shown | 15.3–18.7 | 10.9–12.3 |
+
+Other work on the machine kept the load average between 9 and 80 during
+these runs, so they do not settle frame pacing. Long tasks were of similar
+length before and after, now earlier because loading is earlier.
+
+Left to do:
+
+- Every lazily imported feature (bees, dandies, staged event and others)
+  still costs the 300 ms wait on its first mount.
+- The pavement near the entrance downloads 4.4 MB of textures and holds the
+  queue for about 2.6 s.
+- Interior stages also suspend once each, so each pays the same 300 ms.
+
+`ParkStream` records `park:near:`, `park:start:` and `park:stream:` marks
+per job for measuring this.
+
 ## November 5 park startup and frame pacing
 
 Scene preparation reuses the live instance buffers, keeps LOD geometry out

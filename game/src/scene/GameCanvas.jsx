@@ -26,7 +26,7 @@ import Terrain, { preloadTerrain } from './Terrain.jsx';
 import FurnitureColliders from './FurnitureColliders.jsx';
 import ParkShell from './ParkShell.jsx';
 import ParkStream from './ParkStream.jsx';
-import PostedNpcs, { preloadOpeningPeople } from './PostedNpcs.jsx';
+import PostedNpcs, { preloadOpeningPeople, preloadPostedPeople } from './PostedNpcs.jsx';
 import PlayerStateStep from './PlayerStateStep.jsx';
 import AnnouncementAnchor from './AnnouncementAnchor.jsx';
 import NpcInspect from './NpcInspect.jsx';
@@ -126,7 +126,9 @@ const ROOM_FIGURE_FILES = {
 const OFFICE_ESSENTIALS = new Set(['desk', 'desk-chair', 'patient-chair-e', 'desk-lamp', 'hearth', 'gasolier',
   'sconce-mantel-n', 'sconce-mantel-s']);
 
-const HEAVY_FEATURES = new Set(['pedestrians', 'horse-drawn-traffic', 'horseless-carriage',
+// These wait for the player to stop. The crowd is not among them: it builds a
+// few figures per frame, and the park looked empty until the player stood still.
+const HEAVY_FEATURES = new Set(['horse-drawn-traffic', 'horseless-carriage',
   'hotel-doormen', 'street-police', 'street-wear', 'street-dressing',
   'ground-grime', 'pushcarts']);
 const STREET_DETAIL_SITES = [{ bounds: [-100, 230, 83, 186] }, { bounds: [96, 230, -85, 83] }];
@@ -535,6 +537,7 @@ function SceneContents({
     ? [...room.furnitureBoxes, ...room.blockerBoxes, ...room.wallBoxes]
     : [], [room]);
   const [coreReady, setCoreReady] = useState(false);
+  const gl = useThree((state) => state.gl);
   const parkJobs = useMemo(() => {
     if (!room.exterior || !coreReady) return [];
     const jobs = [];
@@ -542,8 +545,7 @@ function SceneContents({
     for (const district of parkDistricts) {
       const { id, structure, propGroups, trees, treeGroups, cover, landmarks } = district;
       const add = (part, node, range, priority, options = {}) => jobs.push({
-        id: id + ':' + part, district, node, range, priority,
-        movement: id === 'plaza' ? 7 : 3, ...options,
+        id: id + ':' + part, district, node, range, priority, ...options,
       });
       if (structure.length) {
         add('structure', <Furniture items={structure} runtime={runtime} fixedColliders={false} />,
@@ -554,7 +556,7 @@ function SceneContents({
         const [x, , z] = item.position;
         const [width, , depth] = item.size;
         add('landmark:' + item.id, <Landmark item={item} runtime={runtime} />, Infinity, -40, {
-          movement: 0, sites: [{ bounds: [x - width / 2, x + width / 2, z - depth / 2, z + depth / 2] }],
+          sites: [{ bounds: [x - width / 2, x + width / 2, z - depth / 2, z + depth / 2] }],
         });
       }
       // Rounded trees are drawn by ParkShell and never swapped for leaf models.
@@ -568,14 +570,22 @@ function SceneContents({
         }
       }
       for (const [model, props] of Object.entries(propGroups)) {
-        add('props:' + model, <PropModels items={props} />, 26, 10);
+        // Plaza props are in the opening view, so they go before the pavement.
+        add('props:' + model, <PropModels items={props} />, 26, id === 'plaza' ? 0 : 10,
+          { preload: () => import('./PropModels.jsx').then(module => module.preloadPropModels(props, gl)) });
       }
-      if (cover.length) add('cover', <PropModels items={cover} />, 23, 45);
-      if (id !== 'plaza') add('posted', <PostedNpcs runtime={runtime} district={id} />, 30, 12);
+      if (cover.length) {
+        add('cover', <PropModels items={cover} />, 23, 45,
+          { preload: () => import('./PropModels.jsx').then(module => module.preloadPropModels(cover, gl)) });
+      }
+      if (id !== 'plaza') {
+        add('posted', <PostedNpcs runtime={runtime} district={id} />, 30, 12, { preload: () => preloadPostedPeople(id) });
+      }
     }
     const pond = byId.get('pond');
     if (zone.water) jobs.push({
-      id: 'pond:water', district: pond, range: 30, movement: 3, priority: 3,
+      id: 'pond:water', district: pond, range: 30, priority: 3,
+      preload: () => import('./Water.jsx').then(module => module.preparePondDepth(zone.water.outline, zone.water.level)),
       node: <Water runtime={runtime} outline={zone.water.outline} level={zone.water.level}
         reflectionEnabled={graphics.waterReflectionEnabled} reflectionSize={graphics.waterReflectionSize}
         reflectionInterval={graphics.waterReflectionInterval} />,
@@ -585,7 +595,7 @@ function SceneContents({
       if (!zone.features?.includes(type)) continue;
       const pavement = type === 'street-surfaces';
       jobs.push({
-        id, sites: [streetChunk], range: pavement ? 17 : 12, movement: 4,
+        id, sites: [streetChunk], range: pavement ? 17 : 12,
         priority: apron ? 8 : pavement && !rails ? 15 : 32,
         warmKey: type,
         preload: pavement
@@ -602,12 +612,14 @@ function SceneContents({
       const streetDetail = STREET_DETAIL.has(id);
       jobs.push({ id, district, sites: streetDetail ? STREET_DETAIL_SITES : sites,
         range: streetDetail ? 10 : id === 'rustic-shelters' ? 18 : id === 'gapstow-bridge' ? 26 : 23,
-        movement: heavy ? 19 : 4, priority: heavy ? 52 : 24, stationary: heavy,
+        movement: heavy ? 19 : 0, priority: heavy ? 52 : 24, stationary: heavy,
+        preload: id === 'pedestrians'
+          ? () => import('./Pedestrians.jsx').then(module => module.preloadPedestrians(gl)) : null,
         node: id === 'pushcarts' ? <Pushcarts remaining /> :
           <ZoneFeatures zone={zone} runtime={runtime} graphics={graphics} ids={[id]} suspendTogether /> });
     }
     return jobs;
-  }, [coreReady, graphics, parkDistricts, room.exterior, runtime, zone]);
+  }, [coreReady, gl, graphics, parkDistricts, room.exterior, runtime, zone]);
 
   const consultingOffice = values.zone === 'consulting-office';
   const office = useMemo(() => {
@@ -627,7 +639,6 @@ function SceneContents({
   // any re-render, which could land mid-compile and leave the stage hidden.
   const roomProps = useMemo(() => room.furnitureBoxes.filter(item => item.model), [room]);
 
-  const gl = useThree((state) => state.gl);
   const [stage, setStage] = useState(0);
   // Every room starts its furniture and figures once the core is up. Left to
   // each stage, they did not start until the stage before was on screen.
@@ -644,7 +655,7 @@ function SceneContents({
     let cancel;
     let left = false;
     import('./PropModels.jsx').then(module => {
-      if (!left) cancel = module.warmPropModels(props, gl, figures);
+      if (!left) cancel = module.warmModels([...module.propUrls(props), ...figures], gl);
     }).catch(() => {});
     return () => { left = true; cancel?.(); };
   }, [coreReady, gl, roomModels, roomFigures]);

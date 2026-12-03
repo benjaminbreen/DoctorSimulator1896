@@ -364,6 +364,14 @@ const PEDESTRIAN_FILES = [
   ...MAN_CLIP_FILES, ...WOMAN_CLIP_FILES, PEDESTRIAN_REACTION_FILE,
 ];
 
+// Lets the park stream load the crowd before its stage mounts.
+export function preloadPedestrians(gl) {
+  useLoader.preload(GLTFLoader, PEDESTRIAN_FILES, (loader) => {
+    loader.setMeshoptDecoder(MeshoptDecoder);
+    loader.setKTX2Loader(getKTX2Loader(gl));
+  });
+}
+
 export default function Pedestrians({ runtime, graphics }) {
   // All pedestrian GLBs are meshopt-compressed; the figure models also carry
   // KTX2 textures.

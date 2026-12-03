@@ -10,6 +10,9 @@ function distanceToJob(position, job) {
   return job.district ? distanceToDistrict(position, job.district) : 0;
 }
 
+const rank = (job, distance, forecastDistance) =>
+  Math.min(distance, forecastDistance) + forecastDistance * .3 + (job.priority ?? 0);
+
 // One mounted job at a time keeps file decoding and GPU preparation from
 // competing with each other. Completed districts stay mounted to keep state,
 // except on phones (unloadMargin set): there a job unmounts once the player is
@@ -22,15 +25,13 @@ export default function ParkStream({ jobs, full, eager, enabled, unloadMargin, S
   const everFinished = useRef(new Set());
   const nextUnloadAt = useRef(0);
   const active = useRef(new Set());
-  const nextAt = useRef(0);
   const nextWarmAt = useRef(0);
   const warmed = useRef(new Set());
+  const near = useRef(new Set());
   const positionAtReveal = useRef(null);
-  const time = useRef(0);
   const schedule = useMemo(() => jobs.map((job, index) => ({ ...job, index })), [jobs]);
 
   useFrame(({ clock }) => {
-    time.current = clock.elapsedTime;
     if (!enabled) return;
     const { position, velocity, moveRequested } = gameDebug.player;
     const ahead = [position[0] + velocity[0] * 6, 0, position[2] + velocity[2] * 6];
@@ -39,13 +40,25 @@ export default function ParkStream({ jobs, full, eager, enabled, unloadMargin, S
     const movement = Math.hypot(position[0] - entry.position[0], position[2] - entry.position[2]);
     const settled = !moveRequested && Math.hypot(velocity[0], velocity[2]) < .3;
     const idleDetail = settled && clock.elapsedTime - entry.time > 5;
-    if ((movement > 2 || idleDetail) && clock.elapsedTime >= nextWarmAt.current) {
-      nextWarmAt.current = clock.elapsedTime + .4;
-      const target = schedule.find(job => job.preload && !warmed.current.has(job.warmKey)
-        && Math.min(distanceToJob(position, job), distanceToJob(ahead, job)) < job.range + 10);
-      if (target) {
-        warmed.current.add(target.warmKey);
-        target.preload().catch(() => {});
+    // The next few jobs download while the current one prepares. Without this
+    // each job fetched its files only once it started. Fetching every nearby
+    // job at once was worse: at 20 Mbps the plaza benches then waited behind
+    // the pavement textures and the crowd. Movement rules do not apply here.
+    if (clock.elapsedTime >= nextWarmAt.current) {
+      nextWarmAt.current = clock.elapsedTime + .25;
+      const upcoming = [];
+      for (const job of schedule) {
+        if (finished.current.has(job.id) || active.current.has(job.id)) continue;
+        const distance = distanceToJob(position, job);
+        const forecastDistance = distanceToJob(ahead, job);
+        if (Math.min(distance, forecastDistance) > job.range + 10) continue;
+        upcoming.push([rank(job, distance, forecastDistance), job]);
+      }
+      upcoming.sort((a, b) => a[0] - b[0]);
+      for (const [, job] of upcoming.slice(0, 3)) {
+        if (!job.preload || warmed.current.has(job.warmKey ?? job.id)) continue;
+        warmed.current.add(job.warmKey ?? job.id);
+        Promise.resolve(job.preload()).catch(() => {});
       }
     }
     if (unloadMargin && !full && !eager && clock.elapsedTime >= nextUnloadAt.current) {
@@ -62,25 +75,30 @@ export default function ParkStream({ jobs, full, eager, enabled, unloadMargin, S
         gameDebug.stats.parkStream.ready = [...finished.current];
       }
     }
-    if (active.current.size >= (eager ? 6 : 1) || (!eager && clock.elapsedTime < nextAt.current)) return;
+    if (active.current.size >= (eager ? 6 : 1)) return;
     let next;
     let best = Infinity;
     for (const job of schedule) {
       if (finished.current.has(job.id) || active.current.has(job.id) || (job.after && !finished.current.has(job.after))) continue;
       const distance = distanceToJob(position, job);
+      // Marks for measuring pop-in: in range, started, then park:stream: when shown.
+      if (distance <= job.range && !near.current.has(job.id)) {
+        near.current.add(job.id);
+        performance.mark('park:near:' + job.id);
+      }
       // Eager keeps the range rule and drops the movement rules, so a playtest
       // capture shows the settled view without walking about first.
       if (!full && (distance > job.range || (!eager && ((job.stationary && !settled)
         || (movement < job.movement && !idleDetail))))) continue;
-      const forecastDistance = distanceToJob(ahead, job);
-      const rank = Math.min(distance, forecastDistance) + forecastDistance * .3 + (job.priority ?? 0);
-      if (rank >= best) continue;
-      best = rank;
+      const score = rank(job, distance, distanceToJob(ahead, job));
+      if (score >= best) continue;
+      best = score;
       next = job;
     }
     gameDebug.stats.parkStream.idle = !next && active.current.size === 0;
     if (!next) return;
     active.current.add(next.id);
+    performance.mark('park:start:' + next.id);
     gameDebug.stats.parkStream.active = next.id;
     setStarted(current => [...current, next.index]);
   });
@@ -93,7 +111,6 @@ export default function ParkStream({ jobs, full, eager, enabled, unloadMargin, S
     performance.mark('park:stream:' + job.id);
     active.current.delete(job.id);
     gameDebug.stats.parkStream.active = [...active.current].at(-1) ?? null;
-    nextAt.current = time.current + .12;
     onReady(job.id);
     const first = !everFinished.current.has(job.id);
     everFinished.current.add(job.id);

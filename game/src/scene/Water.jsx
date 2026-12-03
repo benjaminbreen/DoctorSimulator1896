@@ -40,6 +40,8 @@ export function preparePondDepth(outline, level) {
     };
     worker.postMessage({ outline, level });
   }).catch(() => samplePondDepth(outline, level));
+  // use() reads a finished promise without suspending only if it carries these.
+  pending.then((value) => Object.assign(pending, { status: 'fulfilled', value }));
   pondBakes.set(outline, { level, pending });
   return pending;
 }
