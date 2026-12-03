@@ -35,7 +35,7 @@ export function soundscapeEngine() {
 export function useEngineOn(context, output) {
   live ??= engine;
   engine = null;
-  worker = null;
+  queue.length = 0;
   waiting.clear();
   return createEngine({ context, output });
 }
@@ -43,7 +43,7 @@ export function useEngineOn(context, output) {
 export function restoreEngine() {
   engine = live;
   live = null;
-  worker = null;
+  queue.length = 0;
   waiting.clear();
   if (engine) gameDebug.soundscape = engine;
 }
@@ -63,7 +63,10 @@ function createEngine(audio) {
   glue.ratio.value = 2.5;
   glue.attack.value = 0.02;
   glue.release.value = 0.4;
-  bus.connect(glue).connect(audio.output);
+  // Overall trim: the layers' own levels were set loud against each other.
+  const trim = context.createGain();
+  trim.gain.value = 0.4;
+  bus.connect(glue).connect(trim).connect(audio.output);
   const reverbIn = context.createGain();
   engine = {
     context,
@@ -79,41 +82,74 @@ function createEngine(audio) {
 }
 
 // A synth.js sound as an AudioBuffer, or null while a worker builds it.
-// Generating takes up to a few hundred milliseconds per sound, which would
-// otherwise land as a stall on the frame a zone opens.
+// Generating takes up to a few hundred milliseconds per sound, so a zone's
+// ninety-odd sounds are shared over a few workers, and the long beds (city,
+// wind, crowd) jump the queue: they are what makes a place sound like itself.
 let worker = null;
 const waiting = new Map();
+const queue = [];
 let nextJob = 0;
 
-function request(key, fn, args) {
+function workerPool() {
+  if (worker) return worker;
+  const count = Math.max(1, Math.min(4, (navigator.hardwareConcurrency ?? 4) - 1));
+  try {
+    worker = Array.from({ length: count }, () => {
+      const w = new Worker(new URL('./synthWorker.js', import.meta.url), { type: 'module' });
+      w.busy = null;
+      w.addEventListener('message', ({ data }) => {
+        const job = w.busy;
+        w.busy = null;
+        if (job && job.id === data.id) job.store(data.channels);
+        pump();
+      });
+      return w;
+    });
+  } catch {
+    worker = [];
+  }
+  return worker;
+}
+
+function pump() {
+  const pool = workerPool();
+  if (!pool.length) {
+    // No workers (an old browser): build on the main thread, one per frame.
+    const job = queue.shift();
+    if (job) import('./synth.js').then((synth) => {
+      const result = synth[job.fn](job.sampleRate, ...job.args);
+      job.store(Array.isArray(result) ? result : [result]);
+      pump();
+    });
+    return;
+  }
+  for (const w of pool) {
+    if (w.busy || !queue.length) continue;
+    w.busy = queue.shift();
+    const { id, fn, args, sampleRate } = w.busy;
+    w.postMessage({ id, fn, args, sampleRate });
+  }
+}
+
+function request(key, fn, args, urgent = false) {
   const e = engine;
   if (e.buffers.has(key) || waiting.has(key)) return;
-  const id = nextJob++;
   let resolve;
   const promise = new Promise((done) => { resolve = done; });
   waiting.set(key, promise);
   const store = (channels) => {
+    // A worker answering after useEngineOn/restoreEngine swapped contexts.
+    if (engine !== e) return;
     const audioBuffer = e.context.createBuffer(channels.length, channels[0].length, e.context.sampleRate);
     channels.forEach((data, index) => audioBuffer.copyToChannel(data, index));
     e.buffers.set(key, audioBuffer);
     waiting.delete(key);
     resolve(audioBuffer);
   };
-  try {
-    worker ??= new Worker(new URL('./synthWorker.js', import.meta.url), { type: 'module' });
-    const listen = ({ data }) => {
-      if (data.id !== id) return;
-      worker.removeEventListener('message', listen);
-      store(data.channels);
-    };
-    worker.addEventListener('message', listen);
-    worker.postMessage({ id, fn, args, sampleRate: e.context.sampleRate });
-  } catch {
-    import('./synth.js').then((synth) => {
-      const result = synth[fn](e.context.sampleRate, ...args);
-      store(Array.isArray(result) ? result : [result]);
-    });
-  }
+  const job = { id: nextJob++, fn, args, sampleRate: e.context.sampleRate, store };
+  if (urgent) queue.unshift(job);
+  else queue.push(job);
+  pump();
 }
 
 export function sound(fn, ...args) {
@@ -131,7 +167,7 @@ export function soundReady(fn, ...args) {
   if (!e) return Promise.resolve(null);
   const key = `${fn}:${JSON.stringify(args)}`;
   if (e.buffers.has(key)) return Promise.resolve(e.buffers.get(key));
-  request(key, fn, args);
+  request(key, fn, args, true);
   return waiting.get(key);
 }
 

@@ -42,7 +42,7 @@ export default function Soundscape({ zoneId, zone, room, runtime }) {
     });
     Object.assign(world.player, {
       x: p.position[0], y: p.position[1] - 0.9, z: p.position[2],
-      vx: p.velocity[0], vz: p.velocity[2],
+      vx: p.velocity[0], vy: p.velocity[1], vz: p.velocity[2],
       grounded: p.grounded, running: p.running, gaitPhase: p.gaitPhase ?? null,
     });
     gameDebug.soundWorld = world;

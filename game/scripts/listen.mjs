@@ -22,6 +22,8 @@ const PLACES = [
   { id: 'sheep-meadow', zone: 'central-park', at: [-20, -40], yaw: 0.5, hour: 14 },
   { id: 'fifth-avenue', zone: 'central-park', at: [104, 40], yaw: -0.5, hour: 12 },
   { id: 'walk-gravel', zone: 'central-park', at: [82, 60], yaw: 0.785, hour: 7.2, walk: true },
+  { id: 'walk-sidewalk', zone: 'central-park', at: [96, 70], yaw: 0, hour: 7.2, walk: true },
+  { id: 'walk-grass', zone: 'central-park', at: [-20, -40], yaw: 0.5, hour: 7.2, walk: true },
   { id: 'park-night', zone: 'central-park', at: [40, 50], yaw: 1.2, hour: 22.5 },
   { id: 'avenue-night', zone: 'central-park', at: [104, 40], yaw: -0.5, hour: 23 },
   { id: 'office', zone: 'consulting-office', at: [1.2, 1.2], yaw: 0, hour: 10 },

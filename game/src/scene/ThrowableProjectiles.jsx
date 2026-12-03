@@ -15,6 +15,7 @@ import { reportMajorStreetEvent } from '../world/majorStreetEvents.js';
 import { terrainHeight } from '../world/terrain.js';
 import { notice } from '../world/notices.js';
 import { gameDebug } from '../debug.js';
+import { soundAt } from '../audio/ambience.js';
 import {
   facadeWindowAt,
   impactNormal,
@@ -152,6 +153,9 @@ function ThrownObject({ item, onImpact, onExpire }) {
     body.current.setTranslation({ x: pushed[0], y: pushed[1], z: pushed[2] }, true);
     if (speed < 1.5 || age.current - lastImpact.current < 0.16) return;
     lastImpact.current = age.current;
+    const hitPerson = PERSON_KINDS.has(kind);
+    const material = window ? 'glass' : hitPerson ? 'body' : /newspaper|journal/.test(item.type) ? 'paper' : 'soft';
+    soundAt('impact', material, position.x, position.y, position.z, Math.min(1, speed / 8));
     // A struck person reacts through the shared impact queue: a lobbed apple
     // earns a flinch, a hard throw a stagger (actorReactions decides). The
     // label rides along because the confrontation names what was thrown, and
@@ -410,7 +414,11 @@ export default function ThrowableProjectiles() {
     const play = getThrowablePlay();
     if (play.phase !== 'windup' || !play.pendingVelocity) return;
     const launch = advanceThrowableThrow(delta, launchOrigin(play.pendingVelocity));
-    if (launch) setProjectiles((current) => [...current, launch].slice(-8));
+    if (launch) {
+      const hand = gameDebug.throwableHandPosition;
+      soundAt('whoosh', null, hand[0], hand[1], hand[2]);
+      setProjectiles((current) => [...current, launch].slice(-8));
+    }
   });
 
   const impact = (result) => {

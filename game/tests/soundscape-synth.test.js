@@ -9,7 +9,7 @@ test('every soundscape sound is finite, audible and unclipped', () => {
   const calls = Object.entries(synth)
     .filter(([name, fn]) => typeof fn === 'function' && name !== 'rng')
     .flatMap(([name, fn]) => (name === 'footstep'
-      ? ['stone', 'gravel', 'grass', 'wood', 'marble', 'carpet'].map((surface) => [`${name}:${surface}`, () => fn(rate, 3, surface)])
+      ? ['setts', 'flagstone', 'rock', 'gravel', 'grass', 'dirt', 'wood', 'marble', 'carpet'].map((surface) => [`${name}:${surface}`, () => fn(rate, 3, surface)])
       : [[name, () => fn(rate, 3)]]));
   for (const [name, make] of calls) {
     const result = make();

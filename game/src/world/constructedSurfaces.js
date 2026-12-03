@@ -13,12 +13,12 @@ function insideRect(x, z, surface, margin = 0.06) {
 // Authored surfaces are immutable. Index their bounds once instead of scanning
 // every city corner for each terrain vertex.
 const cells = new Map();
-function indexSurface(surface, polygon) {
+function indexSurface(surface, polygon, material) {
   const minX = polygon ? Math.min(...polygon.map(p => p[0])) : surface.x - surface.sx / 2 - 0.06;
   const maxX = polygon ? Math.max(...polygon.map(p => p[0])) : surface.x + surface.sx / 2 + 0.06;
   const minZ = polygon ? Math.min(...polygon.map(p => p[1])) : surface.z - surface.sz / 2 - 0.06;
   const maxZ = polygon ? Math.max(...polygon.map(p => p[1])) : surface.z + surface.sz / 2 + 0.06;
-  const entry = { surface, polygon, minX, maxX, minZ, maxZ };
+  const entry = { surface, polygon, minX, maxX, minZ, maxZ, material };
   for (let x = Math.floor(minX / 32); x <= Math.floor(maxX / 32); x++) {
     for (let z = Math.floor(minZ / 32); z <= Math.floor(maxZ / 32); z++) {
       const key = `${x},${z}`;
@@ -27,21 +27,26 @@ function indexSurface(surface, polygon) {
     }
   }
 }
+// Material is for footsteps: granite setts in the carriageway, flagstones
+// on the walks. Sidewalks are indexed first so a kerb overlap reads as walk.
+for (const surface of STREET_SURFACES.sidewalks) indexSurface(surface, null, 'flagstone');
+for (const corner of STREET_SURFACES.corners) indexSurface(null, corner.sidewalk, 'flagstone');
 for (const surface of [...STREET_SURFACES.roads, ...STREET_SURFACES.intersections,
-  ...STREET_SURFACES.sidewalks, ...STREET_SURFACES.gutters]) indexSurface(surface);
-for (const corner of STREET_SURFACES.corners) {
-  indexSurface(null, corner.road);
-  indexSurface(null, corner.sidewalk);
-}
+  ...STREET_SURFACES.gutters]) indexSurface(surface, null, 'setts');
+for (const corner of STREET_SURFACES.corners) indexSurface(null, corner.road, 'setts');
 for (const polygon of [GRAND_ARMY_APRON.outer, GRAND_ARMY_APRON.driveThroat,
-  GRAND_ARMY_APRON.streetMouth]) indexSurface(null, polygon);
+  GRAND_ARMY_APRON.streetMouth]) indexSurface(null, polygon, 'flagstone');
 
-export function constructedSurfaceAt(x, z) {
+export function constructedMaterialAt(x, z) {
   const candidates = cells.get(`${Math.floor(x / 32)},${Math.floor(z / 32)}`);
-  if (!candidates) return 0;
+  if (!candidates) return null;
   for (const entry of candidates) {
     if (x < entry.minX || x > entry.maxX || z < entry.minZ || z > entry.maxZ) continue;
-    if (entry.polygon ? pointInPolygon(x, z, entry.polygon) : insideRect(x, z, entry.surface)) return 1;
+    if (entry.polygon ? pointInPolygon(x, z, entry.polygon) : insideRect(x, z, entry.surface)) return entry.material;
   }
-  return 0;
+  return null;
+}
+
+export function constructedSurfaceAt(x, z) {
+  return constructedMaterialAt(x, z) ? 1 : 0;
 }

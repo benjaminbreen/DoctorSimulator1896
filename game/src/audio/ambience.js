@@ -6,10 +6,12 @@
 import {
   Emitter, audioNow, bank, engineRunning, setBusLevel, setListener, setReverbMix, sound, soundReady, soundscapeEngine,
 } from './soundscape.js';
-import { listAgents } from '../world/agents.js';
+import { getAgent, listAgents } from '../world/agents.js';
+import { CARRY, subscribeAnnouncement } from '../world/announcements.js';
+import { majorStreetEventsSince } from '../world/majorStreetEvents.js';
 import { ROADS } from '../world/streetGrid.js';
-import { constructedSurfaceAt } from '../world/constructedSurfaces.js';
-import { pathsDistance, terrainHeight } from '../world/terrain.js';
+import { constructedMaterialAt } from '../world/constructedSurfaces.js';
+import { pathsDistance, pondDepth, rockiness, terrainHeight } from '../world/terrain.js';
 import { POND_OUTLINE } from '../world/centralPark.js';
 import { GREEN } from '../world/sheepFlock.js';
 
@@ -84,8 +86,14 @@ const INDOOR_FLOORS = {
 };
 
 function outdoorSurface(x, z) {
-  if (constructedSurfaceAt(x, z)) return 'stone';
-  return pathsDistance(x, z) <= 0.2 ? 'gravel' : 'grass';
+  const paved = constructedMaterialAt(x, z);
+  if (paved) return paved;
+  if (pathsDistance(x, z) <= 0.2) return 'gravel';
+  if (rockiness(x, z) > 0.75) return 'rock';
+  // The trodden margin of the Pond is bare earth.
+  const pond = pondDepth(x, z);
+  if (pond > -0.05 && pond < 0.12) return 'dirt';
+  return 'grass';
 }
 
 // 0 deep in the park, 1 on a street, for the reverb and the bird mix.
@@ -103,10 +111,12 @@ function streetness(x, z) {
 
 // ---- Footsteps ---------------------------------------------------------
 
-const STEP_GAIN = { stone: 0.55, marble: 0.6, gravel: 0.5, grass: 0.32, wood: 0.5, carpet: 0.3 };
+const STEP_GAIN = {
+  setts: 0.46, flagstone: 0.42, rock: 0.4, marble: 0.5, gravel: 0.45, grass: 0.16, dirt: 0.3, wood: 0.5, carpet: 0.3,
+};
 const stepBanks = {};
 function stepBank(surface) {
-  stepBanks[surface] ??= bank('footstep', 8, surface);
+  stepBanks[surface] ??= bank('footstep', 10, surface);
   return stepBanks[surface];
 }
 
@@ -236,7 +246,11 @@ class CityLayer {
         emitter.loop(soundReady('cityRoar', roar[(index + (side > 0 ? 1 : 0)) % 2]), { rate: between(0.97, 1.03) });
         return { emitter, side };
       }),
+      // The near traffic itself, at the point of the road closest to you:
+      // the roar is the town, this is the street you are standing by.
+      near: null,
     }));
+    this.clatterSeeds = [7, 23];
     // The rest of Manhattan, south and east, and Sixth Avenue's far side.
     this.far = [[150, 650], [700, 150], [-250, 600]].map(([x, z], index) => {
       const emitter = new Emitter({ hrtf: false, ref: 200, send: 0.6, gain: 0 });
@@ -249,23 +263,42 @@ class CityLayer {
   update(world) {
     const { x, z } = world.listener;
     const traffic = trafficLevel(world.hour);
-    for (const { road, ends } of this.roads) {
+    this.roads.forEach((entry, index) => {
+      const { road, ends } = entry;
       const centre = (road.lo + road.hi) / 2;
       const along = road.axis === 'z' ? x : z;
       const nearest = Math.max(road.from, Math.min(road.to, along));
+      const weight = ROAD_WEIGHT[road.id] ?? 0.4;
       for (const { emitter, side } of ends) {
         const at = Math.max(road.from, Math.min(road.to, nearest + side * 18));
         const px = road.axis === 'z' ? at : centre;
         const pz = road.axis === 'z' ? centre : at;
         const d = emitter.at(px, 2, pz, 0.4);
-        emitter.level(d > 260 ? 0 : 0.075 * (ROAD_WEIGHT[road.id] ?? 0.4) * traffic, 0.6);
+        emitter.level(d > 260 ? 0 : 0.16 * weight * traffic, 0.6);
       }
-    }
+      const px = road.axis === 'z' ? nearest : centre;
+      const pz = road.axis === 'z' ? centre : nearest;
+      const d = Math.hypot(px - x, pz - z);
+      if (d < 140 && !entry.near) {
+        entry.near = new Emitter({ ref: 6, send: 0.45, gain: 0 });
+        entry.near.loop(soundReady('streetClatter', this.clatterSeeds[index % 2]), { rate: between(0.96, 1.04) });
+      } else if (d > 160 && entry.near) {
+        entry.near.dispose(1);
+        entry.near = null;
+      }
+      if (entry.near) {
+        entry.near.at(px, 1, pz, 0.4);
+        entry.near.level(0.55 * weight * traffic, 0.6);
+      }
+    });
     for (const emitter of this.far) emitter.level(0.22 * traffic, 1);
   }
 
   dispose() {
-    for (const { ends } of this.roads) for (const { emitter } of ends) emitter.dispose();
+    for (const { ends, near } of this.roads) {
+      for (const { emitter } of ends) emitter.dispose();
+      near?.dispose();
+    }
     for (const emitter of this.far) emitter.dispose();
   }
 }
@@ -320,7 +353,8 @@ class ParkLayer {
       emitter.at(tree.x, tree.y + tree.h * 0.7, tree.z, 0);
       this.leaves.push({ tree, emitter });
     }
-    const calm = 1 - 0.5 * nightLevel(world.hour);
+    // By a busy street the traffic covers the leaves.
+    const calm = (1 - 0.5 * nightLevel(world.hour)) * (1 - 0.5 * world.street);
     for (const leaf of this.leaves) {
       const g = gust(leaf.tree.x, leaf.tree.z, t);
       leaf.emitter.level(calm * (0.04 + 0.4 * g * g), 0.25);
@@ -356,7 +390,8 @@ class ParkLayer {
       emitter.at(x, y, z, 0);
       const song = this.songs[singer.species].pick();
       if (!song) { singer.next = now + 1; continue; }
-      emitter.play(song, { when: singer.next, rate: singer.rate, gain: singer.species === 'robin' ? 0.7 : 0.55 });
+      const cover = 1 - 0.55 * street;
+      emitter.play(song, { when: singer.next, rate: singer.rate, gain: (singer.species === 'robin' ? 0.7 : 0.55) * cover });
       const gap = { robin: [1, 3], sparrow: [1.5, 5], dove: [8, 20], pigeon: [5, 14] }[singer.species];
       singer.next += song.duration / singer.rate + between(...gap) / Math.max(0.4, activity);
     }
@@ -545,30 +580,248 @@ class PassersbyLayer {
       const speed = Math.hypot(agent.velocity[0], agent.velocity[2] ?? agent.velocity[1]);
       if (speed < 0.3) continue;
       const d = Math.hypot(agent.x - x, agent.z - z);
-      if (d < 16) near.push({ agent, d, speed });
+      if (d < 20) near.push({ agent, d, speed });
     }
     near.sort((a, b) => a.d - b.d);
-    const keep = new Set(near.slice(0, 6).map((entry) => entry.agent.id));
+    const keep = new Set(near.slice(0, 8).map((entry) => entry.agent.id));
     for (const [id, voice] of this.voices) {
       if (!keep.has(id)) { voice.emitter.dispose(); this.voices.delete(id); }
     }
-    for (const { agent, speed } of near.slice(0, 6)) {
+    for (const { agent, speed } of near.slice(0, 8)) {
       let voice = this.voices.get(agent.id);
       if (!voice) {
         voice = { emitter: new Emitter({ ref: 1.2, send: 0.3 }), next: now + random() * 0.5, light: between(0.75, 1.15) };
         this.voices.set(agent.id, voice);
       }
       voice.emitter.at(agent.x, terrainHeight(agent.x, agent.z) + 0.05, agent.z, 0.05);
-      const surface = outdoorSurface(agent.x, agent.z);
+      // Room coordinates mean nothing on the street map.
+      const surface = world.outdoor ? outdoorSurface(agent.x, agent.z) : INDOOR_FLOORS[world.zone] ?? 'wood';
       while (voice.next < now + LOOKAHEAD) {
         voice.next = Math.max(voice.next, now) + 0.7 / Math.max(0.6, speed) * between(0.95, 1.05);
-        voice.emitter.play(stepBank(surface).pick(), { when: voice.next, gain: STEP_GAIN[surface] * 0.55, rate: voice.light * between(0.95, 1.05) });
+        voice.emitter.play(stepBank(surface).pick(), { when: voice.next, gain: STEP_GAIN[surface] * 0.8, rate: voice.light * between(0.95, 1.05) });
       }
     }
   }
 
   dispose() {
     for (const voice of this.voices.values()) voice.emitter.dispose();
+  }
+}
+
+// The talk of a crowd: where people are near, a murmur from their middle,
+// louder the more there are, and louder by the street than in the park.
+class CrowdLayer {
+  constructor() {
+    // Spread over several of the people nearby rather than one point, and
+    // mostly heard through the reverb, so it reads as a crowd.
+    this.emitters = [3, 17, 29].map((seed) => {
+      const emitter = new Emitter({ hrtf: false, ref: 6, send: 0.7, gain: 0 });
+      emitter.loop(soundReady('crowdMurmur', seed), { rate: between(0.97, 1.03) });
+      return emitter;
+    });
+    this.lastCount = -Infinity;
+    this.spots = [];
+    this.count = 0;
+  }
+
+  update(world, now) {
+    const { x, z } = world.listener;
+    if (now - this.lastCount > 0.5) {
+      this.lastCount = now;
+      const near = [];
+      for (const agent of listAgents()) {
+        if (agent.kind !== 'pedestrian') continue;
+        const d = Math.hypot(agent.x - x, agent.z - z);
+        if (d < 30) near.push({ agent, d });
+      }
+      near.sort((a, b) => a.d - b.d);
+      this.count = near.length;
+      // One source at each of three people spread through the nearest dozen.
+      const pool = near.slice(0, 12);
+      this.spots = this.emitters.map((_, index) => pool[Math.floor((index / 3) * pool.length)]?.agent ?? null);
+    }
+    const busy = Math.min(1, Math.sqrt(this.count / 12)) * (0.35 + 0.65 * world.street) * smooth(6, 9, world.hour) * (1 - smooth(21, 23, world.hour));
+    this.emitters.forEach((emitter, index) => {
+      const spot = this.spots[index];
+      if (spot) emitter.at(spot.x, terrainHeight(spot.x, spot.z) + 1.6, spot.z, 0.8);
+      emitter.level(spot ? 0.6 * busy : 0, 1);
+    });
+  }
+
+  dispose() {
+    for (const emitter of this.emitters) emitter.dispose();
+  }
+}
+
+// Cabs and drays on the streets beyond what the game drives: passes heard a
+// block or more away, never close enough to be looked for.
+class FarTrafficLayer {
+  constructor() {
+    this.passes = [];
+    this.nextPass = audioNow() + between(1, 4);
+  }
+
+  update(world, now) {
+    const { x, z } = world.listener;
+    const traffic = trafficLevel(world.hour);
+    if (now > this.nextPass && this.passes.length < 3) {
+      this.nextPass = now + between(3, 9) / Math.max(0.2, traffic);
+      const candidates = ROADS.filter((road) => {
+        const across = road.axis === 'z' ? z : x;
+        return Math.abs((road.lo + road.hi) / 2 - across) < 150;
+      });
+      const road = candidates.length ? pick(candidates) : null;
+      if (road) {
+        const along = road.axis === 'z' ? x : z;
+        const centre = (road.lo + road.hi) / 2;
+        const across = road.axis === 'z' ? z : x;
+        // Start far enough along that the closest approach is still 50 m off.
+        const offAxis = Math.abs(centre - across);
+        const reach = Math.sqrt(Math.max(0, 2500 - offAxis * offAxis));
+        const dir = random() < 0.5 ? 1 : -1;
+        const s = along + (offAxis >= 50 ? -dir * 60 : dir * (reach + 5));
+        if (s > road.from && s < road.to) {
+          const type = random() < 0.6 ? 'hansom' : pick(['brougham', 'utility', 'omnibus']);
+          this.passes.push({
+            road, centre, s, dir, rig: new HorseRig(type, { gain: 0.9 }),
+            speed: type === 'hansom' ? between(2.6, 3.6) : between(1.6, 2.4),
+            lane: (random() < 0.5 ? -1 : 1) * 1.8,
+          });
+        }
+      }
+    }
+    for (const pass of this.passes) {
+      pass.s += pass.dir * pass.speed * world.dt;
+      const { road } = pass;
+      const px = road.axis === 'z' ? pass.s : pass.centre + pass.lane;
+      const pz = road.axis === 'z' ? pass.centre + pass.lane : pass.s;
+      const yaw = road.axis === 'z' ? (pass.dir > 0 ? Math.PI / 2 : -Math.PI / 2) : (pass.dir > 0 ? 0 : Math.PI);
+      pass.rig.place(px, pz, yaw, pass.speed, 3, world.dt, terrainHeight(px, pz) + 0.3);
+      pass.rig.schedule(now);
+      pass.done = Math.hypot(px - x, pz - z) > 170 || pass.s < road.from || pass.s > road.to;
+    }
+    for (const pass of this.passes) if (pass.done) pass.rig.dispose();
+    this.passes = this.passes.filter((pass) => !pass.done);
+  }
+
+  dispose() {
+    for (const pass of this.passes) pass.rig.dispose();
+  }
+}
+
+// ---- Voices --------------------------------------------------------------
+
+// Whoever the announcement panel says is speaking is heard, from where they
+// stand. The sound is speech-like rather than the words (synth.js speech);
+// the words are on screen.
+function voiceFor(entry, agent) {
+  const station = `${entry.station ?? ''} ${entry.speaker ?? ''}`.toLowerCase();
+  if (/papers|newsboy|boy/.test(station)) return 'boy';
+  if (agent?.gender === 'female' || /mrs|miss|lady|woman/.test(station)) return 'woman';
+  if (/post|police|officer|driver|box|cart|trade/.test(station)) return 'gruff';
+  return 'man';
+}
+
+class VoiceLayer {
+  constructor() {
+    // Softened and set back in the room: the voice is a stand-in for speech,
+    // and should sit in the street rather than on top of it.
+    this.emitter = new Emitter({ ref: 3, send: 0.55, muffle: 0.3 });
+    this.speaking = null;
+    this.heard = null;
+    this.unsubscribe = subscribeAnnouncement((entry) => {
+      if (!entry || entry.carry <= CARRY.inspect || entry.id === this.heard) return;
+      this.heard = entry.id;
+      // A line already on screen when the zone changed has been heard.
+      if (Date.now() - (entry.until - entry.seconds * 1000) > 1500) return;
+      this.start(entry);
+    });
+  }
+
+  start(entry) {
+    const agent = entry.anchorId ? getAgent(entry.anchorId) : null;
+    const loud = !/door|lobby/i.test(`${entry.station ?? ''}`);
+    const voice = voiceFor(entry, agent);
+    this.speaking?.source?.stop();
+    const speaking = { entry, source: null };
+    this.speaking = speaking;
+    soundReady('speech', entry.id % 97, entry.line, voice, loud).then((buffer) => {
+      if (this.speaking !== speaking || this.disposed || !buffer) return;
+      this.place();
+      speaking.source = this.emitter.play(buffer, { gain: loud ? 0.4 : 0.3 });
+    });
+  }
+
+  place() {
+    const entry = this.speaking?.entry;
+    if (!entry) return;
+    const agent = entry.anchorId ? getAgent(entry.anchorId) : null;
+    const x = agent?.x ?? entry.position?.[0];
+    const z = agent?.z ?? entry.position?.[2] ?? entry.position?.[1];
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return;
+    const y = entry.headY ?? (this.outdoor ? terrainHeight(x, z) + 1.6 : 1.6);
+    this.emitter.at(x, y, z, 0.05);
+  }
+
+  update(world) {
+    this.outdoor = world.outdoor;
+    this.place();
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.unsubscribe();
+    this.emitter.dispose();
+  }
+}
+
+// ---- One-off sounds in the world ---------------------------------------
+
+// Things the scene reports as they happen (a thrown apple landing, a pane
+// going), plus the street's crashes. Played on a few shared emitters.
+const shots = [];
+export function soundAt(name, kind, x, y, z, level = 1) {
+  if (shots.length < 16) shots.push({ name, kind, x, y, z, level });
+}
+
+const SHOT_GAIN = { impact: 0.55, whoosh: 0.35, crash: 1.4 };
+
+class OneShotLayer {
+  constructor() {
+    this.emitters = Array.from({ length: 4 }, () => new Emitter({ ref: 2, send: 0.35 }));
+    this.index = 0;
+    this.banks = {};
+    for (const kind of ['soft', 'paper', 'glass', 'body', 'wood']) this.banks[kind] = bank('impact', 3, kind);
+    this.whooshes = bank('whoosh', 3);
+    this.cursor = Infinity;
+    shots.length = 0;
+  }
+
+  play(buffer, x, y, z, gain) {
+    if (!buffer) return;
+    const emitter = this.emitters[this.index++ % this.emitters.length];
+    emitter.at(x, y, z, 0);
+    emitter.play(buffer, { gain, rate: between(0.94, 1.06) });
+  }
+
+  update() {
+    while (shots.length) {
+      const shot = shots.shift();
+      const buffer = shot.name === 'whoosh' ? this.whooshes.pick() : this.banks[shot.kind]?.pick();
+      this.play(buffer, shot.x, shot.y, shot.z, (SHOT_GAIN[shot.name] ?? 1) * shot.level);
+    }
+    // Street crashes: a cart broken up, two rigs locked, a person struck.
+    if (this.cursor === Infinity) this.cursor = majorStreetEventsSince(0).at(-1)?.id ?? 0;
+    for (const event of majorStreetEventsSince(this.cursor)) {
+      this.cursor = event.id;
+      if (event.kind === 'pelting') continue;
+      const kind = event.targetKind === 'pushcart' || event.targetKind === 'vehicle' || !event.targetKind ? 'wood' : 'body';
+      this.play(this.banks[kind].pick(), event.x, terrainHeight(event.x, event.z) + 0.8, event.z, SHOT_GAIN.crash);
+    }
+  }
+
+  dispose() {
+    for (const emitter of this.emitters) emitter.dispose();
   }
 }
 
@@ -761,26 +1014,83 @@ class PlayerStepsLayer {
     this.zone = zone;
     // The camera is a few metres back; ref 3 keeps the steps at the level of
     // one's own feet rather than someone else's.
-    this.emitter = new Emitter({ ref: 3, send: 0.3, gain: 1.6 });
+    this.emitter = new Emitter({ ref: 3, send: 0.3, gain: 1.1 });
+    this.body = new Emitter({ ref: 3, send: 0.15, gain: 1.4 });
     this.phase = null;
     this.distance = 0;
     this.wasGrounded = true;
+    this.airborne = 0;
+    this.fallSpeed = 0;
+    // 0..1: rises while running, falls slowly after, so you are still out of
+    // breath for a while when you stop.
+    this.exertion = 0;
+    this.nextBreath = 0;
+    this.inhale = false;
+    this.efforts = bank('jumpEffort', 3);
+    this.swishes = bank('clothSwish', 4);
+    this.breaths = [bank('breath', 4, false), bank('breath', 4, true)];
+    this.landings = {};
+    // Made now so the first steps are not silent while their sounds build.
+    for (const surface of INDOOR_FLOORS[zone] ? [INDOOR_FLOORS[zone]] : ['flagstone', 'setts', 'gravel', 'grass']) stepBank(surface);
+  }
+
+  surface(world) {
+    const p = world.player;
+    return INDOOR_FLOORS[this.zone] ?? outdoorSurface(p.x, p.z);
   }
 
   step(world, gain = 1) {
     const p = world.player;
-    const surface = INDOOR_FLOORS[this.zone] ?? outdoorSurface(p.x, p.z);
+    const surface = this.surface(world);
     this.emitter.play(stepBank(surface).pick(), {
-      gain: (STEP_GAIN[surface] ?? 0.5) * gain * (p.running ? 1.25 : 0.9), rate: between(0.94, 1.04),
+      gain: (STEP_GAIN[surface] ?? 0.5) * gain * (p.running ? 1.25 : 0.9) * between(0.85, 1.08), rate: between(0.96, 1.03),
     });
+    if (p.running && random() < 0.5) this.body.play(this.swishes.pick(), { gain: 0.12, rate: between(0.9, 1.1) });
   }
 
-  update(world) {
+  land(world) {
+    const surface = this.surface(world);
+    // A hop is a step; a real drop is both feet and the body's weight.
+    if (this.fallSpeed < 3 && this.airborne < 0.35) { this.step(world, 1.4); return; }
+    this.landings[surface] ??= bank('landing', 3, surface);
+    const hard = Math.min(1.6, 0.6 + this.fallSpeed / 8);
+    this.emitter.play(this.landings[surface].pick(), { gain: (STEP_GAIN[surface] ?? 0.5) * 1.5 * hard, rate: between(0.95, 1.03) });
+    // An ordinary jump lands at about 7 m/s; this is a real drop.
+    if (this.fallSpeed > 10) this.body.play(this.efforts.pick(), { gain: 0.4, rate: 0.85 });
+  }
+
+  breathe(world, now) {
+    const p = world.player;
+    const running = p.running && Math.hypot(p.vx, p.vz) > 2.5;
+    this.exertion = Math.min(1, Math.max(0, this.exertion + (running ? world.dt / 9 : -world.dt / 25)));
+    if (this.exertion < 0.2 || now < this.nextBreath) return;
+    const breath = this.breaths[this.inhale ? 1 : 0].pick();
+    if (!breath) return;
+    const level = (this.exertion - 0.2) / 0.8;
+    this.body.play(breath, { gain: 0.08 + 0.3 * level, rate: between(0.95, 1.05) });
+    this.inhale = !this.inhale;
+    this.nextBreath = now + (1.1 - 0.5 * level) * between(0.9, 1.1);
+  }
+
+  update(world, now) {
     const p = world.player;
     if (!p) return;
     this.emitter.at(p.x, p.y + 0.05, p.z, 0);
+    this.body.at(p.x, p.y + 1.55, p.z, 0);
+    this.breathe(world, now);
     const speed = Math.hypot(p.vx, p.vz);
-    if (p.grounded && !this.wasGrounded) this.step(world, 1.4);
+    if (!p.grounded) {
+      if (this.wasGrounded && (p.vy ?? 0) > 1.5) {
+        this.body.play(this.efforts.pick(), { gain: 0.3, rate: between(0.95, 1.08) });
+        this.body.play(this.swishes.pick(), { gain: 0.2 });
+      }
+      this.airborne += world.dt;
+      this.fallSpeed = Math.max(this.fallSpeed, -(p.vy ?? 0));
+    } else if (!this.wasGrounded) {
+      this.land(world);
+      this.airborne = 0;
+      this.fallSpeed = 0;
+    }
     this.wasGrounded = p.grounded;
     if (!p.grounded || speed < 0.25) { this.phase = p.gaitPhase ?? null; return; }
     if (p.gaitPhase != null && this.phase != null && p.gaitPhase !== this.phase) {
@@ -799,6 +1109,7 @@ class PlayerStepsLayer {
 
   dispose() {
     this.emitter.dispose();
+    this.body.dispose();
   }
 }
 
@@ -836,14 +1147,15 @@ function buildAll(world) {
   if (world.outdoor) {
     return [
       new CityLayer(), new ParkLayer(world.trees ?? []), new WaterAndFieldLayer(), new DistantTrainLayer(),
-      new TrafficLayer(), new PassersbyLayer(), new PlayerStepsLayer(zone),
+      new TrafficLayer(), new FarTrafficLayer(), new PassersbyLayer(), new CrowdLayer(),
+      new VoiceLayer(), new OneShotLayer(), new PlayerStepsLayer(zone),
     ];
   }
   const homely = zone === 'consulting-office' || zone === 'waiting-room';
   return [
     new RoomToneLayer(), new WindowLayer(world.room), new ClockLayer(world.room),
     ...(homely ? [new FlyLayer(world.room)] : []),
-    new PassersbyLayer(), new PlayerStepsLayer(zone),
+    new PassersbyLayer(), new VoiceLayer(), new OneShotLayer(), new PlayerStepsLayer(zone),
   ];
 }
 
@@ -853,7 +1165,11 @@ function clear() {
 }
 
 export function updateAmbience(world) {
-  if (!soundscapeEngine() || !engineRunning()) return;
+  // The context may exist before the player's first click unlocks it. Build
+  // the layers then anyway, so their sounds are made while nobody can hear.
+  if (world.loading && !current.layers.length) return;
+  if (!soundscapeEngine()) return;
+  const running = engineRunning();
   const now = audioNow();
   if (world.zone !== current.zone || world.room !== current.room) {
     clear();
@@ -869,6 +1185,7 @@ export function updateAmbience(world) {
     current.layers = build(world);
     setBusLevel(1, 1.2);
   }
+  if (!running) return;
   const l = world.listener;
   setListener(l.x, l.y, l.z, l.fx, l.fy, l.fz, l.ux, l.uy, l.uz);
   world.street = world.outdoor ? streetness(l.x, l.z) : 0;
